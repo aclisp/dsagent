@@ -1,3 +1,5 @@
+import { get, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Readable } from "node:stream";
 import type { AgentSessionEvent, SessionEntry } from "@earendil-works/pi-coding-agent";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -169,7 +171,10 @@ async function openEventStream(
     payloadAsStream: true,
     signal: abortController.signal,
   });
-  const stream = response.stream();
+  return readEventStream(response.stream(), abortController);
+}
+
+function readEventStream(stream: Readable, abortController: AbortController): EventStream {
   const events: HttpAdapterEvent[] = [];
   const waiters: Array<(event: HttpAdapterEvent) => void> = [];
   let buffer = "";
@@ -213,6 +218,35 @@ async function openEventStream(
       abortController.abort();
       stream.destroy();
     },
+  };
+}
+
+async function openBackpressuredStream(controller: SessionController, blockWrites: number[]) {
+  const server = Fastify();
+  let response!: ServerResponse;
+  const writes: string[] = [];
+  // Fastify injection emits drain on reads even without backpressure; use a real socket.
+  server.get("/events", async (request, reply) => {
+    response = reply.raw;
+    const write = response.write.bind(response);
+    response.write = (chunk) => {
+      writes.push(chunk);
+      const ready = write(chunk);
+      // Node has accepted the frame even when it asks us to wait for drain.
+      return !blockWrites.includes(writes.length) && ready;
+    };
+    return controller.openEventStream(request, reply);
+  });
+  servers.push(server);
+  const address = await server.listen({ host: "127.0.0.1", port: 0 });
+  const abortController = new AbortController();
+  const incoming = await new Promise<IncomingMessage>((resolve, reject) => {
+    get(`${address}/events`, { signal: abortController.signal }, resolve).once("error", reject);
+  });
+  incoming.on("error", () => {}); // The budget test intentionally destroys this connection.
+  return {
+    stream: readEventStream(incoming, abortController), response, writes,
+    drain: () => response.emit("drain"),
   };
 }
 
@@ -357,6 +391,72 @@ describe("SessionController", () => {
     });
     live.close();
     replay.close();
+  });
+
+  it("pauses only the backpressured stream and resumes queued events in order across drains", async () => {
+    const promptBlocked = deferred();
+    const { controller, host } = createHarness({ prompt: async () => promptBlocked.promise });
+    const running = startTurn(controller, "Keep streaming", "browser");
+    const slow = await openBackpressuredStream(controller, [1, 2]);
+    const healthy = await openEventStream(controller);
+    try {
+      for (const stream of [slow.stream, healthy]) {
+        expect(await stream.next()).toMatchObject({ type: "turn", status: "running", turnId: running.id });
+      }
+      await expectActivity(healthy, running.id, "processing");
+      host.uiBroker.uiContext.notify("first");
+      host.uiBroker.uiContext.notify("second");
+      expect(slow.response.writableEnded).toBe(false);
+      expect(slow.writes).toHaveLength(1);
+      expect(await healthy.next()).toMatchObject({ event: { method: "notify", message: "first" } });
+      expect(await healthy.next()).toMatchObject({ event: { method: "notify", message: "second" } });
+
+      slow.drain();
+      expect(slow.writes).toHaveLength(2);
+      await expectActivity(slow.stream, running.id, "processing");
+      host.uiBroker.uiContext.notify("third");
+      expect(slow.writes).toHaveLength(2);
+
+      slow.drain();
+      for (const message of ["first", "second", "third"]) {
+        expect(await slow.stream.next()).toMatchObject({ event: { method: "notify", message } });
+      }
+    } finally {
+      promptBlocked.resolve();
+      slow.stream.close();
+      healthy.close();
+    }
+  });
+
+  it.each([
+    // These two frames exceed 1 MiB in UTF-8 but use only 400,000 code units.
+    { limit: "UTF-8 byte", message: "字".repeat(200_000), overflowAt: 2 },
+    { limit: "frame count", message: "Queued", overflowAt: 513 },
+  ])("disconnects only the backpressured stream when it exceeds its $limit budget", async ({ message, overflowAt }) => {
+    const promptBlocked = deferred();
+    const { controller, host } = createHarness({ prompt: async () => promptBlocked.promise });
+    const slow = await openBackpressuredStream(controller, [1]);
+    const healthy = await openEventStream(controller);
+    try {
+      const running = startTurn(controller, "Keep streaming", "browser");
+      expect(await healthy.next()).toMatchObject({ type: "turn", status: "running", turnId: running.id });
+      for (let frame = 1; frame < overflowAt; frame++) host.uiBroker.uiContext.notify(message);
+      expect(slow.response.destroyed).toBe(false);
+      host.uiBroker.uiContext.notify(message);
+      expect(slow.response.destroyed).toBe(true);
+      expect(slow.writes).toHaveLength(1);
+      expect(host.unsubscribeCount).toBe(1);
+
+      host.uiBroker.uiContext.notify("healthy still connected");
+      for (let frame = 0; frame < overflowAt; frame++) {
+        expect(await healthy.next()).toMatchObject({ event: { method: "notify", message } });
+      }
+      expect(await healthy.next()).toMatchObject({ event: { method: "notify", message: "healthy still connected" } });
+    } finally {
+      promptBlocked.resolve();
+      slow.stream.close();
+      healthy.close();
+    }
   });
 
   it("reports the same entry-based duration in completion and history without reusing it for a command", async () => {
