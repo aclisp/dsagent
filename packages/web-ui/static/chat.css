@@ -583,17 +583,18 @@ input {
 }
 
 .work-process {
+  --work-motion-cycle: 0.8s;
   width: 100%;
-  margin: 20px 0 12px;
+  margin: 4px 0 12px;
   color: var(--muted-foreground);
   font-size: 13px;
   line-height: 1.6;
 }
 
-.work-process summary {
+.work-process > summary {
   width: fit-content;
   max-width: calc(100% + 16px);
-  min-height: 40px;
+  min-height: 44px;
   margin-inline: -8px;
   padding: 6px 8px;
   display: flex;
@@ -605,11 +606,12 @@ input {
   user-select: none;
 }
 
-.work-process summary::-webkit-details-marker {
+.work-process > summary::-webkit-details-marker,
+.work-tool > summary::-webkit-details-marker {
   display: none;
 }
 
-.work-process summary::before {
+.work-process > summary::before {
   content: "";
   width: 14px;
   height: 14px;
@@ -619,39 +621,79 @@ input {
   border-radius: 50%;
 }
 
+.work-summary-meta {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.work-summary-meta:empty {
+  display: none;
+}
+
+.work-empty {
+  margin: 0 0 8px 22px;
+}
+
 .work-steps {
-  margin: 2px 0 8px 7px;
-  padding: 0 0 0 22px;
+  margin: 0 0 0 7px;
+  padding: 0 0 0 29px;
   border-left: 1px solid var(--border);
+}
+
+.work-tool > summary {
+  min-height: 32px;
+  padding-block: 4px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
   list-style: none;
 }
 
-.work-step {
-  min-height: 32px;
-  position: relative;
-  display: flex;
-  align-items: center;
+.work-tool-status {
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.work-step::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  position: absolute;
-  left: -12px;
-  border-radius: 50%;
-  background: var(--muted-foreground);
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) or (-webkit-background-clip: text) {
+    .work-step.is-running .work-tool-status {
+      background-image: linear-gradient(110deg, var(--muted-foreground) 40%, var(--foreground) 50%, var(--muted-foreground) 60%);
+      background-size: 250% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: work-status-shimmer var(--work-motion-cycle) linear infinite;
+    }
+  }
 }
 
-.work-step.is-error::before {
-  background: var(--danger);
+@keyframes work-status-shimmer {
+  from { background-position: 100% 50%; }
+  to { background-position: 0% 50%; }
 }
 
-.work-step.is-denied::before {
-  background: var(--warning);
+.work-tool-body {
+  padding: 2px 0 8px;
+  min-width: 0;
 }
 
-.work-process summary::after {
+.work-tool-body pre {
+  margin: 3px 0 8px;
+  padding: 8px;
+  max-height: 16rem;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-process > summary::after,
+.work-tool > summary::after {
   content: "";
   width: 5px;
   height: 5px;
@@ -663,17 +705,18 @@ input {
   transition: transform 120ms ease;
 }
 
-.work-process[open] summary::after {
+.work-process[open] > summary::after,
+.work-tool[open] > summary::after {
   transform: translateY(-1px) rotate(45deg);
 }
 
-.work-process[data-status="running"] summary::before {
+.work-process[data-status="running"] > summary::before {
   border-color: var(--border);
   border-top-color: var(--foreground);
-  animation: upload-spin 0.8s linear infinite;
+  animation: upload-spin var(--work-motion-cycle) linear infinite;
 }
 
-.work-process[data-status="completed"] summary::before {
+.work-process[data-status="completed"] > summary::before {
   content: "✓";
   display: grid;
   place-items: center;
@@ -683,18 +726,18 @@ input {
   line-height: 1;
 }
 
-.work-process[data-status="failed"] summary,
-.work-step.is-error {
+.work-process[data-status="failed"] > summary,
+.work-step.is-error .work-tool-status {
   color: var(--danger);
 }
 
-.work-process[data-status="denied"] summary,
-.work-step.is-denied {
+.work-process[data-status="denied"] > summary,
+.work-step.is-denied .work-tool-status {
   color: var(--warning);
 }
 
-.work-process[data-status="failed"] summary::before,
-.work-process[data-status="denied"] summary::before {
+.work-process[data-status="failed"] > summary::before,
+.work-process[data-status="denied"] > summary::before {
   content: "!";
   display: grid;
   place-items: center;
@@ -702,31 +745,6 @@ input {
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
-}
-
-.typing-row .bubble {
-  min-width: 54px;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 4px;
-}
-
-.typing-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted-foreground);
-  animation: typing-bounce 1.2s infinite ease-in-out;
-}
-
-.typing-dot:nth-child(2) { animation-delay: 120ms; }
-.typing-dot:nth-child(3) { animation-delay: 240ms; }
-
-@keyframes typing-bounce {
-  0%, 60%, 100% { transform: translateY(1px); opacity: 0.55; }
-  30% { transform: translateY(-2px); opacity: 1; }
 }
 
 .jump-latest {
@@ -775,6 +793,52 @@ input {
     calc(var(--page-gutter) + var(--safe-left));
   background: var(--composer-background);
   z-index: 5;
+}
+
+.composer-activity {
+  margin: 0 0 4px;
+  padding-inline: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+#composer-activity-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-activity-dots {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+
+.composer-activity-dots > span {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-activity.is-working .composer-activity-dots > span {
+    animation: composer-activity-pulse 1.6s ease-in-out infinite;
+  }
+
+  .composer-activity.is-working .composer-activity-dots > span:nth-child(2) { animation-delay: 160ms; }
+  .composer-activity.is-working .composer-activity-dots > span:nth-child(3) { animation-delay: 320ms; }
+}
+
+@keyframes composer-activity-pulse {
+  0%, 55%, 100% { opacity: 0.5; }
+  25% { opacity: 1; }
 }
 
 .pending-attachments {
@@ -1212,7 +1276,8 @@ a:focus-visible {
     background: var(--border);
   }
 
-  .work-process summary:hover,
+  .work-process > summary:hover,
+  .work-tool > summary:hover,
   .attachment-card:hover {
     background: var(--muted);
   }
@@ -1275,14 +1340,14 @@ a:focus-visible {
     transition: none;
   }
 
-  .typing-dot,
   .agent-status.is-busy .online-dot,
   .agent-status.is-disconnected .online-dot,
-  .work-process[data-status="running"] summary::before {
+  .work-process[data-status="running"] > summary::before {
     animation: none;
   }
 
-  .work-process summary::after,
+  .work-process > summary::after,
+  .work-tool > summary::after,
   .composer-form {
     transition: none;
   }

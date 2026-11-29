@@ -15,7 +15,7 @@ function harness() {
   const turn = {};
   const ignore = () => {};
   const handlers = runInNewContext(`
-    ${section("toolResultText", "updateWorkProcess")}
+    ${section("toolResultText", "currentWorkLabel")}
     ${section("onTurn", "modalButton")}
     ${section("renderHistoryMessage", "renderHistory")}
     ({ handleToolEvent, renderHistoryMessage, onTurn })
@@ -23,8 +23,8 @@ function harness() {
     state: { currentTurnId: "turn", liveTurn: turn },
     ensureLiveTurn: () => turn,
     recordTool, appendSystemNotice,
-    closeModal: ignore, finishWorkProcess: ignore, removeTyping: ignore,
-    moveTypingToBottom: ignore, setRunning: ignore, appendArtifactResult: ignore,
+    closeModal: ignore, finishWorkProcess: ignore,
+    setRunning: ignore, appendArtifactResult: ignore,
   });
   return { handlers, recordTool, appendSystemNotice, turn };
 }
@@ -49,7 +49,7 @@ it.each([
   handlers.renderHistoryMessage({
     role: "toolResult", toolCallId: "history", toolName: name, isError, content, timestamp: 1,
   }, turn);
-  expect(recordTool.mock.calls.map((call) => call[6])).toEqual([outcome, outcome]);
+  expect(recordTool.mock.calls.map((call) => call[3].outcome)).toEqual([outcome, outcome]);
 });
 
 it("uses nested tool errors, not successful nested results, to mark historical denials", () => {
@@ -61,7 +61,7 @@ it("uses nested tool errors, not successful nested results, to mark historical d
       { id: "denied", name: "exec_command", status: "error", error: "Destructive command denied by user" },
     ] },
   }, turn);
-  expect(recordTool.mock.calls.map((call) => call[6])).toEqual(["completed", "completed", "denied"]);
+  expect(recordTool.mock.calls.map((call) => call[3].outcome)).toEqual(["completed", "completed", "denied"]);
 });
 
 it("does not treat a failed turn's raw error string as an approval result", () => {

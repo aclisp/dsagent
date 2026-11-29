@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { DSCodeSessionRuntime, SessionPosition } from "@aclisp/dsagent-core";
+import { findCompletedExecutions } from "@aclisp/dsagent-core/session-runtime";
+import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { ServerResponse } from "node:http";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type {
   SessionPortTurnContext,
   SessionPortTurnEvent,
 } from "./session-port.ts";
-import type { AgentMessage } from "./session-messages.ts";
+import { toHttpSessionMessages, type AgentMessage, type HttpSessionMessage } from "./session-messages.ts";
 import type {
   HttpUiBroker,
   HttpUiBrokerEvent,
@@ -19,6 +21,7 @@ import type {
 export interface HttpAdapterServerHost {
   readonly session: {
     readonly messages: readonly AgentMessage[];
+    readonly sessionManager?: Pick<SessionManager, "getBranch" | "getLeafId">;
   };
   readonly uiBroker: Pick<HttpUiBroker, "respond">;
   readonly handoff?: Pick<DSCodeSessionRuntime, "assertIdle" | "getPosition">;
@@ -59,6 +62,7 @@ export type HttpAdapterEvent =
       turnId: string;
       status: HttpTurnStatus;
       output?: string | null;
+      durationMs?: number;
       warnings?: readonly string[];
       error?: string;
       message?: string;
@@ -209,6 +213,10 @@ export class SessionController {
     return this.host.session.messages;
   }
 
+  get history(): HttpSessionMessage[] {
+    return toHttpSessionMessages(this.messages, this.host.session.sessionManager?.getBranch());
+  }
+
   prepareTakeback(): SessionPosition | null {
     if (this.activeTurn) throw new Error("Finish the Web turn or approval before running /tui.");
     if (!this.host.handoff) throw new Error("This host does not support session handoff.");
@@ -330,6 +338,7 @@ export class SessionController {
     status: HttpTurnStatus,
     extras: {
       output?: string | null;
+      durationMs?: number;
       warnings?: readonly string[];
       error?: string;
       message?: string;
@@ -341,6 +350,7 @@ export class SessionController {
       turnId,
       status,
       ...(extras.output !== undefined ? { output: extras.output } : {}),
+      ...(extras.durationMs !== undefined ? { durationMs: extras.durationMs } : {}),
       ...(extras.warnings !== undefined ? { warnings: extras.warnings } : {}),
       ...(extras.error !== undefined ? { error: extras.error } : {}),
       ...(extras.message !== undefined ? { message: extras.message } : {}),
@@ -506,12 +516,25 @@ export class SessionController {
     return reply;
   }
 
+  private completedTurnDuration(previousLeafId: string | null | undefined): number | undefined {
+    const branch = this.host.session.sessionManager?.getBranch();
+    if (!branch || previousLeafId === undefined) return;
+    const previousIndex = previousLeafId === null ? -1 : branch.findIndex((entry) => entry.id === previousLeafId);
+    if (previousLeafId !== null && previousIndex === -1) return;
+
+    const newEntries = branch.slice(previousIndex + 1);
+    const lastUser = newEntries.findLast((entry) => entry.type === "message" && entry.message.role === "user");
+    const execution = findCompletedExecutions(newEntries).at(-1);
+    return execution && execution.user === lastUser ? execution.durationMs : undefined;
+  }
+
   startTurn(
     message: string,
     clientId: string | undefined,
     context?: SessionPortTurnContext,
   ): { id: string; status: "running" } | undefined {
     if (this.activeTurn) return undefined;
+    const previousLeafId = this.host.session.sessionManager?.getLeafId();
 
     const turn: ActiveTurn = {
       id: randomUUID(),
@@ -559,8 +582,10 @@ export class SessionController {
                 "部分操作未执行，请在浏览器中重试：",
                 ...[...turn.rejectedUiRequests].map(title => `- ${title}`),
               ].join("\n") : undefined;
+              const durationMs = this.completedTurnDuration(previousLeafId);
               this.publishTurn(turn.id, "completed", {
                 output: warning ? [output, warning].filter(Boolean).join("\n\n") : output ?? null,
+                ...(durationMs !== undefined ? { durationMs } : {}),
                 ...(warning ? { warnings: [warning] } : {}),
               });
             } catch (error) {

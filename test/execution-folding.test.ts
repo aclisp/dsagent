@@ -15,8 +15,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, Text, stripTerminalSequences, type TUI, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { findCompletedExecutions } from "../packages/core/src/completed-executions.ts";
 import {
-  findCompletedExecutions,
   formatWorkedDuration,
   installDSCodeExecutionFolding,
   registerDSCodeExecutionFoldingShortcut,

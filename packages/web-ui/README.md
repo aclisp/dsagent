@@ -457,7 +457,10 @@ the running turn. Refreshing the page reattaches and re-renders.
 
 The friendly `/chat/<workspaceId>` view hides internal protocol markers: IM-originated user messages
 show only a “群聊” or “单聊” source badge, while scheduled-task messages
-appear as centered event cards without task IDs, Cron expressions, or run metadata. The diagnostic
+appear as centered event cards without task IDs, Cron expressions, or run metadata. While waiting,
+the collapsed work card shows the current activity. Opening it lists tool calls in order; each
+call can be opened to inspect the available parameters, progress, and result. After a refresh, the
+card reflects session history, which does not retain live progress or full nested tool results. The diagnostic
 `/debug/<workspaceId>` view keeps the raw events and technical details. Both views attach to the same
 workspace Session, so a task or group message is visible in the shared conversation.
 

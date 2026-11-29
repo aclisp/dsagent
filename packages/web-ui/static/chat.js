@@ -15,6 +15,8 @@ const messagesElement = document.getElementById("messages");
 const jumpLatestButton = document.getElementById("jump-latest");
 const scrollEarliestHotspot = document.getElementById("scroll-earliest");
 const composerElement = document.querySelector(".composer");
+const composerActivity = document.getElementById("composer-activity");
+const composerActivityLabel = document.getElementById("composer-activity-label");
 const composerForm = document.getElementById("composer-form");
 const messageInput = document.getElementById("message-input");
 const uploadButton = document.getElementById("upload-button");
@@ -122,6 +124,9 @@ if (!state.clientId) {
 }
 
 let followLatestFrame = null;
+let observedWorkSummary = null;
+let workSummaryVisible = true;
+const workSummaryObserver = new IntersectionObserver(handleWorkSummaryVisibility, { root: scroller });
 let pointerScrollTop = null;
 let lastScrollTop = scroller.scrollTop;
 let previousTouchY = null;
@@ -546,7 +551,7 @@ function appendUserTimelineMessage(raw, timestamp = Date.now()) {
     appendMessageSource(message.meta, imMessage.type);
     afterContentChange();
   }
-  return message;
+  return message.row;
 }
 
 function createAttachmentList(attachments) {
@@ -680,36 +685,12 @@ function appendCheckpointDiff(event) {
   afterContentChange();
 }
 
-function appendTyping(turn) {
-  if (turn.typingRow || turn.firstDeltaSeen) return;
-  const elements = createMessageRow("assistant", Date.now());
-  elements.row.classList.add("typing-row");
-  elements.bubble.setAttribute("aria-label", `${agentName} 正在输入`);
-  for (let index = 0; index < 3; index += 1) {
-    const dot = document.createElement("span");
-    dot.className = "typing-dot";
-    elements.bubble.appendChild(dot);
-  }
-  turn.typingRow = elements;
-  afterContentChange();
-}
-
-function moveTypingToBottom(turn) {
-  if (!turn.typingRow) return;
-  messagesElement.appendChild(turn.typingRow.row);
-  afterContentChange();
-}
-
-function removeTyping(turn) {
-  turn?.typingRow?.row.remove();
-  if (turn) turn.typingRow = null;
-}
-
 function discardLiveTurn() {
   const renderFrame = state.liveTurn?.assistantBubble?.renderFrame;
   if (renderFrame !== undefined) cancelAnimationFrame(renderFrame);
-  removeTyping(state.liveTurn);
+  state.liveTurn?.process?.details.remove();
   state.liveTurn = null;
+  updateComposerActivity();
 }
 
 function streamAssistantDelta(event) {
@@ -722,19 +703,8 @@ function streamAssistantDelta(event) {
   if (!turn) return;
   let message = turn.assistantBubble;
   if (!message) {
-    if (turn.typingRow) {
-      message = turn.typingRow;
-      message.row.classList.remove("typing-row");
-      message.bubble.removeAttribute("aria-label");
-      message.bubble.replaceChildren();
-      turn.typingRow = null;
-    } else {
-      message = appendMessage("assistant", "", Date.now());
-    }
-    message.text = "";
-    turn.assistantBubble = message;
+    message = turn.assistantBubble = appendMessage("assistant", "", Date.now());
   }
-  turn.firstDeltaSeen = true;
   message.text += event.delta;
   state.lastAssistantText = message.text;
   if (message.renderFrame === undefined) {
@@ -761,6 +731,8 @@ function toolLabel(name) {
     powershell: "执行命令",
     codemode: "运行脚本",
     tool_search: "查找工具",
+    web_search: "搜索网页",
+    web_fetch: "读取网页",
     list_mcp_resources: "浏览资源",
     list_mcp_resource_templates: "浏览模板",
     read_mcp_resource: "读取资源",
@@ -772,25 +744,39 @@ function toolLabel(name) {
 
 function ensureWorkProcess(turn, timestamp = Date.now()) {
   if (turn.process) return turn.process;
-  ensureTimeSeparator(timestamp);
   const details = document.createElement("details");
   details.className = "work-process";
   const summary = document.createElement("summary");
   const summaryText = document.createElement("span");
-  summary.appendChild(summaryText);
-  const groups = document.createElement("ul");
-  groups.className = "work-steps";
-  details.append(summary, groups);
-  messagesElement.appendChild(details);
+  summaryText.setAttribute("aria-live", "polite");
+  const summaryMeta = document.createElement("span");
+  summaryMeta.className = "work-summary-meta";
+  summaryMeta.setAttribute("aria-live", "off");
+  summary.append(summaryText, summaryMeta);
+  const empty = document.createElement("p");
+  empty.className = "work-empty";
+  empty.textContent = "本轮暂未记录到工具操作。";
+  const stepsElement = document.createElement("ol");
+  stepsElement.className = "work-steps";
+  details.append(summary, empty, stepsElement);
+  if (turn.userRow?.parentNode === messagesElement) {
+    turn.userRow.after(details);
+  } else {
+    ensureTimeSeparator(timestamp);
+    messagesElement.appendChild(details);
+  }
   turn.process = {
     details,
+    summary,
     summaryText,
-    groupsElement: groups,
-    groups: new Map(),
+    summaryMeta,
+    empty,
+    stepsElement,
     steps: new Map(),
-    running: true,
+    activeSteps: new Set(),
+    status: state.liveTurn === turn ? "running" : "unknown",
   };
-  updateWorkProcess(turn.process);
+  updateWorkProcess(turn);
   afterContentChange();
   return turn.process;
 }
@@ -819,96 +805,169 @@ function toolResultOutcome(result, isError, toolName) {
   return isAuthorizationDenied(result, toolName) ? "denied" : "failed";
 }
 
-function updateWorkProcess(process) {
-  process.details.dataset.status = process.running ? "running" : (process.status ?? "unknown");
+function currentWorkLabel(turn) {
+  if (!state.connected) return "正在重新连接";
+  if (turn.pendingSubmission) return "正在发送";
+  if (state.aborting) return "正在停止";
+  if (state.currentRequestKey !== null) {
+    return state.currentTurnClientId === state.clientId ? "等待你的操作" : "等待另一页面操作";
+  }
+  if (state.workingPhase === "executing") {
+    const active = [...turn.process.activeSteps].at(-1);
+    if (active) return `正在${active.label}`;
+  }
+  return WORKING_PHASE_LABELS[state.workingPhase] ?? "正在处理";
+}
+
+function formatWorkDuration(durationMs) {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return "";
+  const totalSeconds = Math.floor(durationMs / 1_000);
+  if (totalSeconds === 0) return "< 1 秒";
+  const hours = Math.floor(totalSeconds / 3_600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const seconds = totalSeconds % 60;
+  return `${hours ? `${hours} 小时 ` : ""}${hours || minutes ? `${minutes} 分 ` : ""}${seconds} 秒`;
+}
+
+function updateWorkProcess(turn) {
+  const process = turn?.process;
+  if (!process) return;
+  const { status } = process;
+  process.details.dataset.status = status;
   const count = process.steps.size;
-  if (process.running) {
-    process.summaryText.textContent = `正在处理 · ${count} 项操作`;
-    return;
-  }
-  if (process.status === "unsynced") {
-    process.summaryText.textContent = `状态未同步 · ${count} 项操作`;
-    return;
-  }
-  if (process.status === "aborted") {
-    process.summaryText.textContent = `已停止 · ${count} 项操作`;
-    return;
-  }
-  if (process.status === "denied") {
-    process.summaryText.textContent = `未获授权 · ${count} 项操作`;
-    return;
-  }
-  if (process.status === "failed") {
-    process.summaryText.textContent = `未能完成 · ${count} 项操作`;
-    return;
-  }
-  if (process.status === "unknown") {
-    process.summaryText.textContent = `工作过程 · ${count} 项操作`;
-    return;
-  }
-  process.summaryText.textContent = `已完成 ${count} 项操作`;
+  const time = status === "completed" ? formatWorkDuration(process.durationMs)
+    : status === "running" && state.connected && state.workingSeconds !== null ? `${state.workingSeconds} 秒` : "";
+  const label = status === "running" ? currentWorkLabel(turn) : ({
+    completed: "已完成",
+    aborted: "已停止",
+    denied: "未获授权",
+    failed: "未能完成",
+    unsynced: "状态未同步",
+  })[status] ?? "工作过程";
+  const meta = [count > 0 ? `${count} 项操作` : "", time]
+    .filter(Boolean).join(" · ");
+  if (process.summaryText.textContent !== label) process.summaryText.textContent = label;
+  if (process.summaryMeta.textContent !== meta) process.summaryMeta.textContent = meta;
+  process.empty.hidden = count > 0;
+  if (turn === state.liveTurn) updateComposerActivity();
 }
 
-function updateWorkGroup(process, group) {
-  const count = group.steps.size;
-  group.element.textContent = count === 1 ? group.label : `${group.label} ×${count}`;
-  const outcomes = [...group.steps].map((step) => step.outcome);
-  const denied = outcomes.includes("denied");
-  const failed = outcomes.includes("failed");
-  group.element.classList.toggle("is-denied", denied);
-  group.element.classList.toggle(
-    "is-error",
-    !denied && failed && (process.running || process.status === "failed"),
-  );
+function handleWorkSummaryVisibility(entries) {
+  for (const entry of entries) {
+    if (entry.target === observedWorkSummary) workSummaryVisible = entry.isIntersecting;
+  }
+  updateComposerActivity();
 }
 
-function updateWorkGroups(process) {
-  for (const group of process.groups.values()) updateWorkGroup(process, group);
+function updateComposerActivity() {
+  const process = state.liveTurn?.process;
+  const summary = process?.status === "running" ? process.summary : null;
+  if (summary !== observedWorkSummary) {
+    if (observedWorkSummary) workSummaryObserver.unobserve(observedWorkSummary);
+    observedWorkSummary = summary;
+    workSummaryVisible = true;
+    if (summary) workSummaryObserver.observe(summary);
+  }
+  const hidden = !summary || workSummaryVisible;
+  if (composerActivity.hidden !== hidden) composerActivity.hidden = hidden;
+  composerActivity.classList.toggle("is-working", !hidden && state.connected && state.currentRequestKey === null);
+  if (hidden) return;
+  const label = process.summaryText.textContent;
+  if (composerActivityLabel.textContent !== label) composerActivityLabel.textContent = label;
 }
 
-function recordTool(
-  turn,
-  toolCallId,
-  name,
-  phase,
-  isError = false,
-  timestamp = Date.now(),
-  outcome,
-) {
+function appendToolDetail(element, label, value) {
+  if (value === undefined) return;
+  const heading = document.createElement("div");
+  heading.textContent = label;
+  const pre = document.createElement("pre");
+  pre.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  element.append(heading, pre);
+}
+
+function renderToolDetails(step) {
+  if (!step.details.open) return;
+  step.body.replaceChildren();
+  appendToolDetail(step.body, "工具", step.name);
+  const args = step.argumentsBytes === undefined ? step.args : `历史未保留参数（${step.argumentsBytes} 字节）`;
+  appendToolDetail(step.body, "参数", args);
+  appendToolDetail(step.body, "最新进度", step.partialResult);
+  appendToolDetail(step.body, "结果", step.result);
+  appendToolDetail(step.body, "错误", step.error);
+  appendToolDetail(step.body, "耗时", step.durationMs === undefined ? undefined : `${step.durationMs} 毫秒`);
+  appendToolDetail(step.body, "备注", step.historyNote);
+}
+
+function createWorkStep(name) {
+  const element = document.createElement("li");
+  element.className = "work-step";
+  const details = document.createElement("details");
+  details.className = "work-tool";
+  const summary = document.createElement("summary");
+  const title = document.createElement("span");
+  const statusText = document.createElement("span");
+  statusText.className = "work-tool-status";
+  const body = document.createElement("div");
+  body.className = "work-tool-body";
+  summary.append(title, statusText);
+  details.append(summary, body);
+  element.appendChild(details);
+  const step = { name, label: toolLabel(name), element, title, statusText, details, body };
+  details.addEventListener("toggle", () => {
+    if (details.open) renderToolDetails(step);
+    else body.replaceChildren();
+  });
+  return step;
+}
+
+function updateWorkStep(process, step) {
+  const outcome = step.outcome ?? (process.status === "running" && process.activeSteps.has(step) ? "running" : "unknown");
+  step.title.textContent = step.parentId || step.rootId ? `${step.label}（子操作）` : step.label;
+  step.statusText.textContent = ({
+    running: "进行中",
+    completed: "已完成",
+    failed: "失败",
+    denied: "未获授权",
+    unknown: "未收到结果",
+  })[outcome];
+  step.element.classList.toggle("is-running", outcome === "running");
+  step.element.classList.toggle("is-denied", outcome === "denied");
+  step.element.classList.toggle("is-error", outcome === "failed"
+    && (process.status === "running" || process.status === "failed"));
+}
+
+function recordTool(turn, id, name, fields, timestamp = Date.now()) {
   const process = ensureWorkProcess(turn, timestamp);
-  let step = process.steps.get(toolCallId);
+  let step = process.steps.get(id);
   if (!step) {
-    const label = toolLabel(name);
-    let group = process.groups.get(label);
-    if (!group) {
-      const element = document.createElement("li");
-      element.className = "work-step";
-      group = { label, element, steps: new Set() };
-      process.groups.set(label, group);
-      process.groupsElement.appendChild(element);
-    }
-    step = { group, completed: false };
-    group.steps.add(step);
-    process.steps.set(toolCallId, step);
+    step = createWorkStep(name);
+    process.steps.set(id, step);
+    process.stepsElement.appendChild(step.element);
   }
-  if (phase === "completed") {
-    step.completed = true;
-    step.outcome = outcome ?? toolResultOutcome(undefined, isError, name);
-  }
-  updateWorkGroup(process, step.group);
-  updateWorkProcess(process);
+  Object.assign(step, fields);
+  if (step.outcome === undefined) process.activeSteps.add(step);
+  else process.activeSteps.delete(step);
+  updateWorkStep(process, step);
+  renderToolDetails(step);
+  updateWorkProcess(turn);
   afterContentChange();
 }
 
-function finishWorkProcess(turn, status) {
+function finishWorkProcess(turn, status, durationMs) {
   if (!turn?.process) return;
-  turn.process.running = false;
-  const outcomes = [...turn.process.steps.values()].map((step) => step.outcome);
-  turn.process.status = status !== "aborted" && outcomes.includes("denied")
+  if (turn.process.steps.size === 0) {
+    turn.process.details.remove();
+    turn.process = null;
+    if (turn === state.liveTurn) updateComposerActivity();
+    return;
+  }
+  const steps = [...turn.process.steps.values()];
+  turn.process.status = status !== "aborted" && status !== "unsynced" && steps.some((step) => step.outcome === "denied")
     ? "denied"
     : status;
-  updateWorkGroups(turn.process);
-  updateWorkProcess(turn.process);
+  turn.process.durationMs = durationMs;
+  for (const step of steps) updateWorkStep(turn.process, step);
+  updateWorkProcess(turn);
 }
 
 function finishHistoricalWorkProcess(turn) {
@@ -917,47 +976,47 @@ function finishHistoricalWorkProcess(turn) {
   finishWorkProcess(
     turn,
     typeof finalText === "string" && finalText.trim() !== "" ? "completed" : "unknown",
+    turn.historyDurationMs,
   );
 }
 
-function newTurnContext(rawMessage = null) {
+function newTurnContext(rawMessage = null, userRow = null) {
   return {
     id: null,
     rawMessage,
+    userRow,
     assistantBubble: null,
-    typingRow: null,
-    firstDeltaSeen: false,
     process: null,
+    historyDurationMs: undefined,
     pendingSubmission: false,
   };
 }
 
-function ensureLiveTurn(turnId, rawMessage = null) {
+function ensureLiveTurn(turnId, rawMessage = null, userRow = null) {
   if (
     state.liveTurn?.pendingSubmission
     && state.currentTurnClientId !== state.clientId
   ) {
-    removeTyping(state.liveTurn);
-    state.liveTurn = null;
+    discardLiveTurn();
   }
   if (state.liveTurn && (state.liveTurn.id === turnId || state.liveTurn.id === null)) {
     state.liveTurn.id = turnId;
     state.liveTurn.pendingSubmission = false;
     return state.liveTurn;
   }
+  finishWorkProcess(state.liveTurn, "unsynced");
   const historyTurn = state.historyLastTurn;
   if (historyTurn?.id === turnId) {
     state.liveTurn = historyTurn;
     state.liveTurn.pendingSubmission = false;
     if (state.liveTurn.process) {
-      state.liveTurn.process.running = true;
-      updateWorkProcess(state.liveTurn.process);
+      state.liveTurn.process.status = "running";
+      for (const step of state.liveTurn.process.activeSteps) updateWorkStep(state.liveTurn.process, step);
     }
   } else {
-    state.liveTurn = newTurnContext(rawMessage);
+    state.liveTurn = newTurnContext(rawMessage, userRow);
     state.liveTurn.id = turnId;
   }
-  if (!state.liveTurn.firstDeltaSeen) appendTyping(state.liveTurn);
   return state.liveTurn;
 }
 
@@ -991,11 +1050,12 @@ function renderTurnUserMessage(event) {
         && event.clientId === state.clientId
       )
     );
-  if (!matchesOptimisticTurn) appendUserTimelineMessage(event.message);
   state.lastRenderedUserTurnId = event.turnId;
+  return matchesOptimisticTurn ? optimisticTurn.userRow : appendUserTimelineMessage(event.message);
 }
 
 function renderStatus() {
+  updateWorkProcess(state.liveTurn);
   statusElement.classList.toggle("is-disconnected", !state.connected);
   statusElement.classList.toggle("is-busy", state.connected && state.running);
   if (state.booting) {
@@ -1056,6 +1116,13 @@ function updateComposer() {
 }
 
 function setConnection(connected, { showBanner = true } = {}) {
+  const process = state.liveTurn?.process;
+  if (!connected && state.connected && process?.status === "running") {
+    // The next SSE connection will not replay missed tool events.
+    const active = [...process.activeSteps];
+    process.activeSteps.clear();
+    for (const step of active) updateWorkStep(process, step);
+  }
   state.connected = connected;
   connectionBanner.hidden = connected || state.booting || !showBanner;
   renderStatus();
@@ -1095,8 +1162,6 @@ function reconcileCompletedOutput(output) {
   }
   if (turn) {
     turn.assistantBubble = appendMessage("assistant", output);
-    turn.assistantBubble.text = output;
-    turn.firstDeltaSeen = true;
     return;
   }
   if (state.lastAssistantText !== output) appendMessage("assistant", output);
@@ -1112,6 +1177,7 @@ function closeModal() {
   modalObserver.hidden = true;
   state.currentRequestKey = null;
   state.respondingRequestKey = null;
+  updateWorkProcess(state.liveTurn);
 }
 
 function onTurn(event) {
@@ -1127,18 +1193,16 @@ function onTurn(event) {
     } else {
       state.aborting = true;
     }
-    renderTurnUserMessage(event);
+    const userRow = renderTurnUserMessage(event);
+    const turn = ensureLiveTurn(event.turnId, event.message ?? null, userRow);
+    ensureWorkProcess(turn);
     setRunning(true);
-    const turn = ensureLiveTurn(event.turnId, event.message ?? null);
-    if (!turn.firstDeltaSeen) appendTyping(turn);
-    renderStatus();
     return;
   }
 
   state.historyTurnPendingBinding = false;
   const turn = state.liveTurn;
-  removeTyping(turn);
-  finishWorkProcess(turn, event.status);
+  finishWorkProcess(turn, event.status, turn?.id === event.turnId ? event.durationMs : undefined);
   if (event.status === "completed") reconcileCompletedOutput(event.output);
   if (event.status === "failed") {
     appendSystemNotice("这次没有处理成功，请重试。", "error");
@@ -1153,25 +1217,23 @@ function onTurn(event) {
 function handleToolEvent(event) {
   if (typeof event.turnId !== "string" || event.turnId !== state.currentTurnId) return;
   const turn = ensureLiveTurn(event.turnId);
-  if (!turn) return;
+  const parent = event.parentToolCallId ? { parentId: event.parentToolCallId } : {};
+  const args = event.args === undefined ? {} : { args: event.args };
   if (event.phase === "started") {
-    turn.assistantBubble = null;
-    recordTool(turn, event.toolCallId, event.name, "started");
-    moveTypingToBottom(turn);
+    if (!event.parentToolCallId) turn.assistantBubble = null;
+    recordTool(turn, event.toolCallId, event.name, { ...parent, ...args });
+  } else if (event.phase === "updated") {
+    recordTool(turn, event.toolCallId, event.name, { ...parent, ...args, partialResult: event.partialResult });
   } else if (event.phase === "completed") {
-    recordTool(
-      turn,
-      event.toolCallId,
-      event.name,
-      "completed",
-      event.isError,
-      Date.now(),
-      toolResultOutcome(event.result, event.isError, event.name),
-    );
+    recordTool(turn, event.toolCallId, event.name, {
+      ...parent,
+      partialResult: undefined,
+      result: event.result,
+      outcome: toolResultOutcome(event.result, event.isError, event.name),
+    });
     if (event.name === "exec_command" && !event.isError) {
       appendArtifactResult(event.result?.details?.artifact);
     }
-    moveTypingToBottom(turn);
   }
 }
 
@@ -1320,6 +1382,7 @@ function showUiRequest(request, turnId) {
   if (state.currentRequestKey === key) return;
   closeModal();
   state.currentRequestKey = key;
+  updateWorkProcess(state.liveTurn);
   const friendly = friendlyRequest(request);
   modalTitle.textContent = friendly.title;
   const messageStyle = friendly.messageStyle ?? (/^Apply\b/i.test(request.title.trim()) ? "diff" : "");
@@ -1492,12 +1555,7 @@ function reconcileSessionStatus(session) {
   if (session.status === "idle") state.historyTurnPendingBinding = false;
   if (session.status !== "idle" || !state.running) return;
 
-  removeTyping(state.liveTurn);
-  if (state.liveTurn?.process) {
-    state.liveTurn.process.running = false;
-    state.liveTurn.process.status = "unsynced";
-    updateWorkProcess(state.liveTurn.process);
-  }
+  finishWorkProcess(state.liveTurn, "unsynced");
   closeModal();
   setRunning(false);
 }
@@ -1553,40 +1611,39 @@ function renderHistoryMessage(message, currentTurn) {
   if (message.role === "user") {
     finishHistoricalWorkProcess(currentTurn);
     const raw = message.content.map((block) => block.text).join("\n");
-    appendUserTimelineMessage(raw, message.timestamp);
-    return newTurnContext(raw);
+    return newTurnContext(raw, appendUserTimelineMessage(raw, message.timestamp));
   }
   if (message.role === "assistant") {
     const turn = currentTurn ?? newTurnContext();
+    turn.historyDurationMs = message.turnDurationMs;
     for (const block of message.content) {
       if (block.type === "text") {
         turn.assistantBubble = appendMessage("assistant", block.text, message.timestamp);
-        turn.assistantBubble.text = block.text;
-        turn.firstDeltaSeen = true;
       } else if (block.type === "toolCall") {
         turn.assistantBubble = null;
-        recordTool(turn, block.id, block.name, "started", false, message.timestamp);
+        recordTool(turn, block.id, block.name, { args: block.arguments }, message.timestamp);
       }
     }
     return turn;
   }
   if (message.role === "toolResult") {
     const turn = currentTurn ?? newTurnContext();
-    recordTool(
-      turn,
-      message.toolCallId,
-      message.toolName,
-      "completed",
-      message.isError,
-      message.timestamp,
-      toolResultOutcome(message.content, message.isError, message.toolName),
-    );
+    recordTool(turn, message.toolCallId, message.toolName, {
+      result: message.content,
+      outcome: toolResultOutcome(message.content, message.isError, message.toolName),
+      historyNote: message.nestedCalls?.complete === false ? "部分子操作的记录不完整。" : undefined,
+    }, message.timestamp);
     appendArtifactResult(message.artifact, message.timestamp);
     for (const call of message.nestedCalls?.calls ?? []) {
-      recordTool(
-        turn, call.id, call.name, "completed", call.status !== "ok", message.timestamp,
-        toolResultOutcome(call.error, call.status !== "ok", call.name),
-      );
+      recordTool(turn, call.id, call.name, {
+        rootId: message.toolCallId,
+        args: call.arguments,
+        argumentsBytes: call.argumentsBytes,
+        error: call.error,
+        durationMs: call.durationMs,
+        historyNote: "子操作的完整结果未写入历史。",
+        outcome: call.status === "unfinished" ? "unknown" : toolResultOutcome(call.error, call.status === "error", call.name),
+      }, message.timestamp);
     }
     return turn;
   }
@@ -1773,6 +1830,12 @@ function markSendFailed(message) {
   message.meta.appendChild(stateLabel);
 }
 
+function showPendingSubmission(prompt, userRow) {
+  state.liveTurn = newTurnContext(prompt, userRow);
+  state.liveTurn.pendingSubmission = true;
+  ensureWorkProcess(state.liveTurn);
+}
+
 async function recoverMissingSession() {
   state.stream?.close();
   state.stream = null;
@@ -1816,9 +1879,7 @@ async function submitMessage() {
   resizeInput();
   state.submitting = true;
   state.observedSubmissionTurnId = null;
-  state.liveTurn = newTurnContext(prompt);
-  state.liveTurn.pendingSubmission = true;
-  appendTyping(state.liveTurn);
+  showPendingSubmission(prompt, optimistic.row);
   updateComposer();
 
   let response = await jsonPost(`/v1/sessions/${state.sessionId}/turns`, {
@@ -1828,9 +1889,7 @@ async function submitMessage() {
   if (response.status === 404 && response.body?.error === "session_not_found") {
     if (await recoverMissingSession()) {
       optimistic = appendMessage("user", prompt, Date.now(), { forceScroll: true });
-      state.liveTurn = newTurnContext(prompt);
-      state.liveTurn.pendingSubmission = true;
-      appendTyping(state.liveTurn);
+      showPendingSubmission(prompt, optimistic.row);
       response = await jsonPost(`/v1/sessions/${state.sessionId}/turns`, {
         message: prompt,
         clientId: state.clientId,
@@ -1844,10 +1903,7 @@ async function submitMessage() {
       updateComposer();
       return;
     }
-    if (state.liveTurn?.pendingSubmission) {
-      removeTyping(state.liveTurn);
-      state.liveTurn = null;
-    }
+    if (state.liveTurn?.pendingSubmission) discardLiveTurn();
     markSendFailed(optimistic);
     restoreSubmission(text, attachments);
     if (response.status === 409) {
@@ -1864,9 +1920,8 @@ async function submitMessage() {
   state.currentTurnId = response.body.id;
   state.currentTurnClientId = state.clientId;
   state.lastRenderedUserTurnId = response.body.id;
-  if (!state.liveTurn) state.liveTurn = newTurnContext(prompt);
-  state.liveTurn.id = response.body.id;
-  state.liveTurn.pendingSubmission = false;
+  if (state.liveTurn?.id !== response.body.id) state.workingPhase = "reading";
+  ensureWorkProcess(ensureLiveTurn(response.body.id, prompt, optimistic.row));
   setRunning(true);
 }
 
