@@ -139,9 +139,18 @@ function failureMessage(error: unknown): string {
 }
 
 const KEEPALIVE_INTERVAL_MS = 30_000;
+const MAX_PENDING_SSE_BYTES = 1024 * 1024;
+const MAX_PENDING_SSE_FRAMES = 512;
+
+interface EventStreamState {
+  blocked: boolean;
+  pending: Array<{ frame: string; bytes: number }>;
+  pendingBytes: number;
+  cleanup(): void;
+}
 
 export class SessionController {
-  private readonly eventStreams = new Map<ServerResponse, () => void>();
+  private readonly eventStreams = new Map<ServerResponse, EventStreamState>();
   private activeTurn: ActiveTurn | undefined;
   private latestTurnEvent:
     | Extract<HttpAdapterEvent, { type: "turn" }>
@@ -230,26 +239,61 @@ export class SessionController {
   }
 
   private closeEventStream(response: ServerResponse): void {
-    this.eventStreams.get(response)?.();
+    const stream = this.eventStreams.get(response);
+    if (!stream) return;
     this.eventStreams.delete(response);
+    stream.pending.length = 0;
+    stream.cleanup();
+  }
+
+  private destroyEventStream(response: ServerResponse): void {
+    this.closeEventStream(response);
+    response.destroy();
   }
 
   private writeEvent(response: ServerResponse, event: HttpAdapterEvent): void {
+    if (!this.eventStreams.has(response)) return;
+    try {
+      this.writeEventFrame(response, `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    } catch {
+      this.destroyEventStream(response);
+    }
+  }
+
+  private writeEventFrame(response: ServerResponse, frame: string): void {
+    const stream = this.eventStreams.get(response);
+    if (!stream) return;
     if (response.destroyed || response.writableEnded) {
       this.closeEventStream(response);
       return;
     }
-    try {
-      const writable = response.write(
-        `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
-      );
-      if (!writable) {
-        this.closeEventStream(response);
-        response.end();
+    if (stream.blocked) {
+      const bytes = Buffer.byteLength(frame);
+      if (stream.pending.length >= MAX_PENDING_SSE_FRAMES || stream.pendingBytes + bytes > MAX_PENDING_SSE_BYTES) {
+        this.destroyEventStream(response);
+        return;
       }
+      stream.pending.push({ frame, bytes });
+      stream.pendingBytes += bytes;
+      return;
+    }
+    try {
+      // false means Node accepted this frame but needs to drain before the next one.
+      stream.blocked = !response.write(frame);
     } catch {
-      this.closeEventStream(response);
-      response.destroy();
+      this.destroyEventStream(response);
+    }
+  }
+
+  private drainEventStream(response: ServerResponse): void {
+    const stream = this.eventStreams.get(response);
+    if (!stream) return;
+    stream.blocked = false;
+    while (!stream.blocked) {
+      const next = stream.pending.shift();
+      if (!next) return;
+      stream.pendingBytes -= next.bytes;
+      this.writeEventFrame(response, next.frame);
     }
   }
 
@@ -494,25 +538,41 @@ export class SessionController {
     });
     response.flushHeaders();
 
+    const onDrain = () => this.drainEventStream(response);
+    let unsubscribe: (() => void) | undefined;
+    const keepalive = setInterval(() => {
+      this.writeEventFrame(response, "event: ping\ndata: {}\n\n");
+    }, KEEPALIVE_INTERVAL_MS);
+    this.eventStreams.set(response, {
+      blocked: false,
+      pending: [],
+      pendingBytes: 0,
+      cleanup() {
+        clearInterval(keepalive);
+        response.off("drain", onDrain);
+        unsubscribe?.();
+      },
+    });
+    response.on("drain", onDrain);
+    response.once("close", () => this.closeEventStream(response));
+    request.raw.once("error", () => this.closeEventStream(response));
+
     if (this.latestTurnEvent) this.writeEvent(response, this.latestTurnEvent);
     if (this.latestActivityEvent) {
       this.writeEvent(response, this.latestActivityEvent);
     }
-    const unsubscribe = this.host.subscribe((brokerEvent) => {
-      const event = this.translateBrokerEvent(brokerEvent);
-      if (event) this.writeEvent(response, event);
-    });
-    const keepalive = setInterval(() => {
-      if (!response.destroyed && !response.writableEnded) {
-        response.write("event: ping\ndata: {}\n\n");
-      }
-    }, KEEPALIVE_INTERVAL_MS);
-    this.eventStreams.set(response, () => {
-      clearInterval(keepalive);
-      unsubscribe();
-    });
-    response.once("close", () => this.closeEventStream(response));
-    request.raw.once("error", () => this.closeEventStream(response));
+    if (!this.eventStreams.has(response)) return reply;
+    try {
+      const stop = this.host.subscribe((brokerEvent) => {
+        const event = this.translateBrokerEvent(brokerEvent);
+        if (event) this.writeEvent(response, event);
+      });
+      // subscribe can replay retained events synchronously and close the stream.
+      if (this.eventStreams.has(response)) unsubscribe = stop;
+      else stop();
+    } catch {
+      this.destroyEventStream(response);
+    }
     return reply;
   }
 
