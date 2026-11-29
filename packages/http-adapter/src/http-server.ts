@@ -27,7 +27,6 @@ import type {
   SessionPortTurnStartedEvent,
   SessionPortTurnStartedListener,
 } from "./session-port.ts";
-import { toHttpSessionMessages } from "./session-messages.ts";
 import {
   HttpUiResponseError,
   type HttpUiResponse,
@@ -601,7 +600,7 @@ export function createHttpAdapter(
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });
       }
-      return { messages: toHttpSessionMessages(controller.messages) };
+      return { messages: controller.history };
     },
   );
 

@@ -54,6 +54,11 @@ conversation state. Workspace IDs map to server-controlled paths, so clients nev
 `cwd`. Turns are asynchronous: submit a turn, watch `GET /v1/sessions/:id/events` for progress, and
 answer `confirm` / `select` / `input` / `editor` requests as they arrive.
 
+A completed SSE `turn` may include `durationMs`. `GET /v1/sessions/:id/messages` exposes the
+same interval as `turnDurationMs` on the corresponding final assistant message. Like TUI folding,
+both subtract the user entry timestamp from the final reply entry timestamp; the fields are omitted
+when the entries do not establish a completed execution.
+
 Sessions are persisted to the per-home session store shared with the CLI (`~/.dscode/sessions`) and
 can be resumed by ID. The server does not automatically prune session files. Compaction reduces
 the model context while retaining the full persisted history, including compacted-out messages

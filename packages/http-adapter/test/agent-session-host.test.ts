@@ -9,6 +9,7 @@ import {
   createAgentSessionHost,
   parseHttpRuntimeArgs,
 } from "../src/agent-session-host.ts";
+import { toHttpSessionMessages } from "../src/session-messages.ts";
 import { createHttpUiBroker, type HttpUiBrokerEvent } from "../src/ui-broker.ts";
 
 const ENV_KEYS = [
@@ -326,6 +327,12 @@ describe("createAgentSessionHost", { concurrent: false }, () => {
           expect.objectContaining({ role: "assistant" }),
         ]),
       );
+      const branch = resumed.session.sessionManager.getBranch();
+      const [user, final] = branch.filter((entry) => entry.type === "message");
+      expect(toHttpSessionMessages(resumed.session.messages, branch).at(-1)).toMatchObject({
+        role: "assistant",
+        turnDurationMs: Date.parse(final!.timestamp) - Date.parse(user!.timestamp),
+      });
       expect(process.cwd()).toBe(originalCwd);
     } finally {
       await resumed.dispose();

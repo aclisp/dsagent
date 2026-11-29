@@ -1,4 +1,4 @@
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent, SessionEntry } from "@earendil-works/pi-coding-agent";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -62,6 +62,7 @@ function deferred(): {
 function createFakeHost(options?: {
   output?: string;
   messages?: readonly AgentMessage[];
+  branch?: SessionEntry[];
   prompt?: (message: string) => Promise<void>;
   waitForIdle?: () => Promise<void>;
   abort?: () => Promise<void>;
@@ -69,6 +70,7 @@ function createFakeHost(options?: {
   broker?: HttpUiBroker;
 }): FakeHost {
   const broker = options?.broker ?? createHttpUiBroker();
+  const branch = options?.branch;
   const host: FakeHost = {
     calls: [],
     abortCount: 0,
@@ -76,7 +78,10 @@ function createFakeHost(options?: {
     subscribeCount: 0,
     unsubscribeCount: 0,
     uiBroker: broker,
-    session: { messages: options?.messages ?? [] },
+    session: {
+      messages: options?.messages ?? [],
+      ...(branch ? { sessionManager: { getBranch: () => branch, getLeafId: () => branch.at(-1)?.id ?? null } } : {}),
+    },
     async prompt(message) {
       host.calls.push(`prompt:${message}`);
       await options?.prompt?.(message);
@@ -352,6 +357,42 @@ describe("SessionController", () => {
     });
     live.close();
     replay.close();
+  });
+
+  it("reports the same entry-based duration in completion and history without reusing it for a command", async () => {
+    const branch: SessionEntry[] = [];
+    const messages: AgentMessage[] = [];
+    const append = (message: Extract<AgentMessage, { role: "user" | "assistant" }>, entryMs: number) => {
+      branch.push({ type: "message", id: `entry-${branch.length}`, parentId: branch.at(-1)?.id ?? null,
+        message, timestamp: new Date(entryMs).toISOString() });
+      messages.push(message);
+    };
+    const harness = createHarness({
+      branch, messages, output: "Done",
+      prompt: async (message) => {
+        if (message !== "Question") return;
+        append({ role: "user", content: message, timestamp: 0 }, 1_000);
+        append({ role: "assistant", content: [{ type: "text", text: "Done" }],
+          api: "openai-responses", provider: "fixture", model: "fixture", stopReason: "stop", timestamp: 2_000,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        }, 482_999);
+      },
+    });
+    const live = await openEventStream(harness.controller);
+    try {
+      const turn = startTurn(harness.controller, "Question", "browser");
+      expect(await live.next()).toMatchObject({ turnId: turn.id, status: "running" });
+      expect(await live.next()).toMatchObject({ turnId: turn.id, status: "completed", durationMs: 481_999 });
+      expect(harness.controller.history.at(-1)).toMatchObject({ role: "assistant", timestamp: 2_000, turnDurationMs: 481_999 });
+
+      const command = startTurn(harness.controller, "/status", "browser");
+      expect(await live.next()).toMatchObject({ turnId: command.id, status: "running" });
+      const result = await live.next();
+      expect(result).toMatchObject({ turnId: command.id, status: "completed" });
+      expect(result).not.toHaveProperty("durationMs");
+    } finally {
+      live.close();
+    }
   });
 
   it("keeps internal IM source context on Port terminal events but out of SSE", async () => {

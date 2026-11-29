@@ -1,5 +1,7 @@
+import { findCompletedExecutions } from "@aclisp/dsagent-core/session-runtime";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, NestedToolCalls, TextContent, ThinkingContent, ToolCall } from "@earendil-works/pi-ai";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { getArtifactCommandDetails, type ArtifactCommandDetails } from "./artifact-command.ts";
 
 export type { AgentMessage };
@@ -22,6 +24,7 @@ export type HttpSessionMessage =
       role: "assistant";
       timestamp: number;
       content: Array<HttpMessageText | HttpMessageToolCall>;
+      turnDurationMs?: number;
     }
   | {
       role: "toolResult";
@@ -40,11 +43,17 @@ export type HttpSessionMessage =
  * content are omitted; non-chat roles (bashExecution, custom, branchSummary)
  * are dropped.
  */
-export function toHttpSessionMessages(messages: readonly AgentMessage[]): HttpSessionMessage[] {
+export function toHttpSessionMessages(
+  messages: readonly AgentMessage[],
+  branch: readonly SessionEntry[] = [],
+): HttpSessionMessage[] {
+  const completedByReply = new Map(findCompletedExecutions(branch).map((execution) => [execution.final.message, execution]));
   const result: HttpSessionMessage[] = [];
+  let user: AgentMessage | undefined;
   for (const message of messages) {
     switch (message.role) {
       case "user":
+        user = message;
         result.push({
           role: "user",
           timestamp: message.timestamp,
@@ -54,13 +63,17 @@ export function toHttpSessionMessages(messages: readonly AgentMessage[]): HttpSe
               : textBlocks(message.content),
         });
         break;
-      case "assistant":
+      case "assistant": {
+        const execution = completedByReply.get(message);
         result.push({
           role: "assistant",
           timestamp: message.timestamp,
           content: assistantBlocks(message.content),
+          // Only attach it when both endpoints are still in the visible transcript.
+          ...(execution && execution.user.message === user ? { turnDurationMs: execution.durationMs } : {}),
         });
         break;
+      }
       case "toolResult": {
         const artifact = message.toolName === "exec_command" && !message.isError
           ? getArtifactCommandDetails(message.details)
@@ -78,11 +91,15 @@ export function toHttpSessionMessages(messages: readonly AgentMessage[]): HttpSe
         break;
       }
       case "compactionSummary":
+        user = undefined;
         result.push({
           role: "compactionSummary",
           timestamp: message.timestamp,
           summary: message.summary,
         });
+        break;
+      case "branchSummary":
+        user = undefined;
         break;
       default:
         break;
