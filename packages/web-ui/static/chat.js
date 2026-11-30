@@ -876,26 +876,86 @@ function updateComposerActivity() {
   if (composerActivityLabel.textContent !== label) composerActivityLabel.textContent = label;
 }
 
+function toolDetailPre(value) {
+  const pre = document.createElement("pre");
+  pre.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  return pre;
+}
+
 function appendToolDetail(element, label, value) {
   if (value === undefined) return;
   const heading = document.createElement("div");
   heading.textContent = label;
-  const pre = document.createElement("pre");
-  pre.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  element.append(heading, pre);
+  element.append(heading, toolDetailPre(value));
+}
+
+function appendToolMetadata(element, label, value, valueTag = "span") {
+  const row = document.createElement("div");
+  row.className = "work-tool-meta";
+  const name = document.createElement("span");
+  name.textContent = label;
+  const content = document.createElement(valueTag);
+  content.textContent = value;
+  row.append(name, content);
+  element.append(row);
+}
+
+function isMultilineToolArgument(value) {
+  return typeof value === "string" && /[\r\n]/.test(value);
+}
+
+function appendToolArguments(element, args) {
+  const fields = args && typeof args === "object" && !Array.isArray(args) ? Object.entries(args) : [];
+  if (fields.length === 0) {
+    appendToolDetail(element, "参数", args);
+    return;
+  }
+
+  const heading = document.createElement("div");
+  heading.textContent = "参数";
+  const list = document.createElement("dl");
+  list.className = "work-tool-args";
+  for (const [key, value] of fields) {
+    const field = document.createElement("div");
+    field.className = "work-tool-arg";
+    const term = document.createElement("dt");
+    const name = document.createElement("code");
+    name.textContent = key;
+    term.append(name);
+    const content = document.createElement("dd");
+    if (isMultilineToolArgument(value) || (value !== null && typeof value === "object")) {
+      content.className = "work-tool-arg-block";
+      content.append(toolDetailPre(value));
+    } else {
+      const code = document.createElement("code");
+      code.textContent = JSON.stringify(value);
+      content.append(code);
+    }
+    field.append(term, content);
+    list.append(field);
+  }
+  element.append(heading, list);
+}
+
+function toolResultDisplayValue(result) {
+  // Live events carry a tool result envelope; history has just the content blocks.
+  const blocks = Array.isArray(result) ? result : result?.content;
+  if (result?.structuredContent !== undefined || !Array.isArray(blocks) || blocks.length === 0
+    || !blocks.every((block) => block?.type === "text" && typeof block.text === "string")) return result;
+  return blocks.map((block) => block.text).join("\n");
 }
 
 function renderToolDetails(step) {
   if (!step.details.open) return;
   step.body.replaceChildren();
-  appendToolDetail(step.body, "工具", step.name);
-  const args = step.argumentsBytes === undefined ? step.args : `历史未保留参数（${step.argumentsBytes} 字节）`;
-  appendToolDetail(step.body, "参数", args);
+  appendToolMetadata(step.body, "工具", step.name, "code");
+  if (step.argumentsBytes === undefined) appendToolArguments(step.body, step.args);
+  else appendToolMetadata(step.body, "参数", `历史未保留参数（${step.argumentsBytes} 字节）`);
   appendToolDetail(step.body, "最新进度", step.partialResult);
-  appendToolDetail(step.body, "结果", step.result);
+  appendToolDetail(step.body, "结果", toolResultDisplayValue(step.result));
   appendToolDetail(step.body, "错误", step.error);
-  appendToolDetail(step.body, "耗时", step.durationMs === undefined ? undefined : `${step.durationMs} 毫秒`);
-  appendToolDetail(step.body, "备注", step.historyNote);
+  if (step.durationMs !== undefined) appendToolMetadata(step.body, "耗时", `${step.durationMs} 毫秒`);
+  if (step.historyNote !== undefined) appendToolMetadata(step.body, "备注", step.historyNote);
 }
 
 function createWorkStep(name) {
