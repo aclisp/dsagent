@@ -109,7 +109,8 @@ const state = {
   trimmingTimeline: false,
 };
 
-function makeClientId() {
+function randomUuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -119,7 +120,7 @@ function makeClientId() {
 
 state.clientId = sessionStorage.getItem("chatClientId");
 if (!state.clientId) {
-  state.clientId = crypto.randomUUID ? crypto.randomUUID() : makeClientId();
+  state.clientId = randomUuid();
   sessionStorage.setItem("chatClientId", state.clientId);
 }
 
@@ -1154,11 +1155,15 @@ function focusMessageInput() {
   });
 }
 
+function canUploadFiles() {
+  return state.connected && !state.booting && !state.running && !state.submitting && !state.uploading;
+}
+
 function updateComposer() {
   const unavailable = state.booting || !state.connected;
   const running = state.running || state.submitting;
   messageInput.disabled = unavailable || running;
-  uploadButton.disabled = unavailable || running || state.uploading;
+  uploadButton.disabled = !canUploadFiles();
   actionButton.classList.toggle("is-stop", running);
   actionButton.setAttribute("aria-label", running ? "停止" : "发送");
   actionButton.title = running ? "停止" : "发送";
@@ -2002,8 +2007,45 @@ async function abortTurn() {
   }
 }
 
+const CLIPBOARD_IMAGE_EXTENSIONS = new Map([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/webp", "webp"],
+  ["image/gif", "gif"],
+]);
+
+function handleMessagePaste(event) {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const files = Array.from(clipboard.files);
+  if (files.length === 0) {
+    for (const item of Array.from(clipboard.items)) {
+      const file = item.kind === "file" ? item.getAsFile() : null;
+      if (file) files.push(file);
+    }
+  }
+  const images = files.filter((file) => CLIPBOARD_IMAGE_EXTENSIONS.has(file.type));
+  if (images.length === 0) {
+    if (canUploadFiles() && files.some((file) => file.type.startsWith("image/"))) {
+      appendSystemNotice("不支持此剪贴板图片格式，请用「＋」选择文件。", "warning");
+    }
+    return;
+  }
+  if (state.uploading) {
+    appendSystemNotice("正在上传附件，请稍后再粘贴图片。", "warning");
+    return;
+  }
+  if (!canUploadFiles()) return;
+
+  // The textarea can still handle any plain text in this paste natively.
+  if (!clipboard.getData("text/plain")) event.preventDefault();
+  return uploadFiles(images.map((image) => new File(
+    [image], `clipboard-${randomUuid()}.${CLIPBOARD_IMAGE_EXTENSIONS.get(image.type)}`, { type: image.type },
+  )));
+}
+
 async function uploadFiles(files) {
-  if (files.length === 0 || state.running || state.uploading || !state.connected) return;
+  if (files.length === 0 || !canUploadFiles()) return;
   state.uploading = true;
   state.uploadingFiles = [...files];
   renderPendingUploads();
@@ -2156,6 +2198,7 @@ messageInput.addEventListener("input", () => {
 });
 messageInput.addEventListener("compositionstart", () => { state.composing = true; });
 messageInput.addEventListener("compositionend", () => { state.composing = false; });
+messageInput.addEventListener("paste", handleMessagePaste);
 messageInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !state.composing && !event.isComposing) {
     event.preventDefault();
