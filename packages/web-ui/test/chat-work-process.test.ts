@@ -121,7 +121,7 @@ it("shows feedback immediately and removes the work card after a tool-free turn"
   expect(card()).toBeUndefined();
 });
 
-it("keeps ordered calls, tracks overlapping work, and lazily shows raw tool details", () => {
+it("keeps ordered calls, tracks overlapping work, and lazily shows tool details", () => {
   const { state, card, summary, rows, steps, turn, tool } = harness();
   turn("running", "question");
   state.workingPhase = "executing";
@@ -135,9 +135,14 @@ it("keeps ordered calls, tracks overlapping work, and lazily shows raw tool deta
   expect(body.children).toHaveLength(0);
   card()!.toggle(true);
   sub.toggle(true);
-  expect(body.children.map((element) => element.textContent)).toEqual([
-    "工具", "read", "参数", '{\n  "path": "<b>file</b>"\n}',
-    "最新进度", "halfway",
+  expect(body.children[0]?.children.map((element) => element.textContent)).toEqual(["工具", "read"]);
+  const args = body.children.find((element) => element.className === "work-tool-args");
+  expect(body.children.slice(1).filter((element) => element !== args).map((element) => element.textContent)).toEqual([
+    "参数", "最新进度", "halfway",
+  ]);
+  const field = args?.children[0];
+  expect([field?.children[0]?.children[0]?.textContent, field?.children[1]?.children[0]?.textContent]).toEqual([
+    "path", '"<b>file</b>"',
   ]);
   tool("completed", "sub", "read", { isError: true, result: "read failed" });
   expect(rows().map((row) => row.classes.has("is-running"))).toEqual([true, false]);
@@ -153,6 +158,46 @@ it("keeps ordered calls, tracks overlapping work, and lazily shows raw tool deta
   expect(card()?.open).toBe(true);
   sub.toggle(false);
   expect(body.children).toHaveLength(0);
+});
+
+it("preserves multiline argument text and field order", () => {
+  const { rows, turn, tool } = harness();
+  turn("running", "question");
+  const args = { cmd: "printf '%s\\n' '<done>'\n  pnpm test", timeout_ms: 120_000, options: { enabled: true } };
+  tool("started", "cmd", "exec_command", { args });
+  const details = rows()[0]!.children[0]!;
+  details.toggle(true);
+  const list = details.children[1]!.children.find((element) => element.className === "work-tool-args")!;
+  expect(list.children.map((field) => field.children.map((entry) => entry.children[0]!.textContent)))
+    .toEqual([["cmd", args.cmd], ["timeout_ms", "120000"], ["options", JSON.stringify(args.options, null, 2)]]);
+});
+
+it("renders matching result text live and from history, but preserves structured results", () => {
+  const content = [
+    { type: "text", text: "<done>\n  literal \\n" },
+    { type: "text", text: "status: completed\nexit_code: 0" },
+  ];
+  const live = harness();
+  live.turn("running", "question");
+  live.tool("completed", "cmd", "exec_command", { result: { content, details: { output: content[0]!.text } } });
+  const structured = { content: [{ type: "text", text: "See output" }], structuredContent: { count: 3 } };
+  live.tool("completed", "structured", "example", { result: structured });
+
+  const history = harness();
+  history.handlers.renderHistoryMessage({ role: "toolResult", toolCallId: "cmd", toolName: "exec_command", content }, null);
+
+  const text = "<done>\n  literal \\n\nstatus: completed\nexit_code: 0";
+  for (const [row, expected] of [
+    [live.rows()[0]!, text],
+    [history.rows()[0]!, text],
+    [live.rows()[1]!, JSON.stringify(structured, null, 2)],
+  ] as const) {
+    const details = row.children[0]!;
+    details.toggle(true);
+    expect(details.children[1]?.children.slice(-2).map((element) => element.textContent)).toEqual([
+      "结果", expected,
+    ]);
+  }
 });
 
 it("uses the duration from the completed event rather than the last running counter", () => {
@@ -271,8 +316,8 @@ it("rebuilds a single work card from history and identifies missing nested resul
   expect(steps()).toEqual([["运行脚本", "已完成"], ["读取文件（子操作）", "未收到结果"]]);
   const sub = rows()[1]!.children[0]!;
   sub.toggle(true);
-  expect(sub.children[1]!.children.map((element) => element.textContent)).toEqual([
-    "工具", "read", "参数", "历史未保留参数（9000 字节）", "备注", "子操作的完整结果未写入历史。",
+  expect(sub.children[1]!.children.map((row) => row.children.map((element) => element.textContent))).toEqual([
+    ["工具", "read"], ["参数", "历史未保留参数（9000 字节）"], ["备注", "子操作的完整结果未写入历史。"],
   ]);
   state.historyLastTurn = context;
   state.historyTurnPendingBinding = true;

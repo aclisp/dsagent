@@ -106,6 +106,11 @@ export async function createWebUiServer(
     return reply.type("text/javascript; charset=utf-8").send(script);
   });
 
+  server.get("/chat-theme.js", async (_request, reply) => {
+    const script = await readWebAsset("chat-theme.js");
+    return reply.type("text/javascript; charset=utf-8").send(script);
+  });
+
   server.get("/chat.css", async (_request, reply) => {
     const css = await readWebAsset("chat.css");
     return reply.type("text/css; charset=utf-8").send(css);

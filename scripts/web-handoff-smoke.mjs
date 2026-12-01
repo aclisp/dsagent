@@ -245,7 +245,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     const debugHtml = await debugPage.text();
     assert.match(debugHtml, /<title>Handoff &amp; Review — Debug<\/title>/);
     assert.match(debugHtml, /<h1>Handoff &amp; Review<\/h1>/);
-    for (const asset of [`${origin}/chat.js`, `${origin}/chat.css`, `${origin}/marked.esm.js`, `${origin}/favicon.png`]) {
+    for (const asset of ["chat-theme.js", "chat.js", "chat.css", "marked.esm.js", "favicon.png"].map(name => `${origin}/${name}`)) {
       const response = await fetch(asset);
       assert.equal(response.status, 200, asset);
       assert.ok((await response.arrayBuffer()).byteLength > 0, asset);
