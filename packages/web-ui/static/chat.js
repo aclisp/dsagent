@@ -722,12 +722,12 @@ function toolLabel(name) {
     read: "读取文件",
     grep: "搜索内容",
     find: "查找文件",
-    ls: "浏览目录",
+    ls: "查看文件夹",
     apply_patch: "修改文件",
     edit: "修改文件",
-    write: "写入文件",
+    write: "保存文件",
     exec_command: "执行命令",
-    write_stdin: "跟进命令",
+    write_stdin: "查看进度",
     bash: "执行命令",
     powershell: "执行命令",
     codemode: "运行脚本",
@@ -739,7 +739,7 @@ function toolLabel(name) {
     read_mcp_resource: "读取资源",
   };
   if (Object.hasOwn(labels, name)) return labels[name];
-  if (name.startsWith("mcp__")) return "调用工具";
+  if (name.startsWith("mcp__")) return "使用工具";
   return "执行操作";
 }
 
