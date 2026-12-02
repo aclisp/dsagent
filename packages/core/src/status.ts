@@ -58,6 +58,7 @@ export function summarizeSessionUsage(entries: SessionEntry[]): SessionUsageSumm
 
 export function formatStatusReport(details: StatusReportDetails): string {
   const usage = summarizeSessionUsage(details.entries);
+  const totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
   const workspace = `${formatCwd(details.cwd)}${details.branch ? ` (${details.branch})` : ""}`;
   const context = details.context
     ? `${details.context.percent === null ? "?" : `${details.context.percent.toFixed(1)}%`} · ${formatTokenCount(
@@ -78,7 +79,7 @@ export function formatStatusReport(details: StatusReportDetails): string {
     `access     ${details.permission} · ${details.sandbox} · network ${details.network ? "enabled" : "blocked"}`,
     `context    ${context}`,
     `cache      ${cache}`,
-    `tokens     ${formatTokenCount(usage.input)} uncached input · ${formatTokenCount(usage.output)} output`,
+    `tokens     ${formatTokenCount(totalTokens)} total · ${formatTokenCount(usage.input)} uncached input · ${formatTokenCount(usage.output)} output`,
     `cost       $${usage.cost.toFixed(3)}`,
     `session    ${session}`,
   ].join("\n");

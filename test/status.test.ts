@@ -30,7 +30,7 @@ describe("/status", () => {
       type: "message",
       message: { role: "assistant", usage: usage(1_000, 250, 19_000) },
     },
-    { type: "compaction", usage: usage(200, 100) },
+    { type: "compaction", usage: usage(200, 100, 0, 300) },
   ] as unknown as SessionEntry[];
 
   it("summarizes cumulative use and the latest prompt cache rate", () => {
@@ -57,7 +57,8 @@ describe("/status", () => {
     });
     expect(report).toContain("95.0% latest hit");
     expect(report).toContain("59k / 1.0M");
-    expect(report).toContain("3.2k uncached input");
+    expect(report).toContain("tokens     31k total · 3.2k uncached input · 850 output");
+    expect(report).toContain("cost       $0.007");
     expect(report).toContain("network blocked");
   });
 
