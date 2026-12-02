@@ -73,8 +73,9 @@ Storage follows the same split used by the Codex desktop architecture: JSONL tra
 the durable source of truth, while `state.sqlite` indexes thread metadata and pin/archive state.
 Transcripts are date-partitioned under `sessions/YYYY/MM/DD`; flat hard links preserve compatibility
 with the current terminal resume implementation. Credentials use an injectable `CredentialStore`
-with `auto`, `keyring`, and owner-only `file` modes. The default `auto` mode uses the OS keyring in
-desktop/interactive processes and falls back safely for headless processes.
+with `auto`, `keyring`, and owner-only `file` modes. `auto` prefers existing file credentials and
+never migrates them. New credentials use the OS keyring in desktop/interactive processes when enabled,
+and the file in ordinary headless processes. Logout removes only the active stored credential.
 
 For graphical authentication, use `saveProviderApiKey()` for API-key providers or pass UI callbacks
 to `authenticateProvider()` for provider OAuth and API-key flows. No terminal rendering is required.

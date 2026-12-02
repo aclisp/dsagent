@@ -66,8 +66,7 @@ provider 默认值（DeepSeek 为 `max`，其他 provider 为 `medium`）。配�
 CLI 子 agent 使用相同规则，不会隐式继承父会话当前的力度。
 
 配置 DeepSeek 时，DSCode 会遮罩 API key，然后提供可选的 API base URL；直接回车使用
-`https://api.deepseek.com`，也可以填写兼容 DeepSeek/OpenAI 的第三方网关。默认优先把凭证保存到
-操作系统钥匙串；无 UI 进程或钥匙串不可用时回退到权限为 `0600` 的 `~/.dscode/auth.json`。
+`https://api.deepseek.com`，也可以填写兼容 DeepSeek/OpenAI 的第三方网关。
 endpoint 保存到权限为 `0600` 的 `~/.dscode/config.json`。
 优先级为 `--base-url`、`DEEPSEEK_BASE_URL`、本地保存值、DeepSeek 官方地址。如果不希望保存密钥：
 
@@ -100,7 +99,7 @@ DSCode 的全局文件默认保存在 `~/.dscode`：
 ```text
 ~/.dscode/settings.json    TUI 与运行时偏好
 ~/.dscode/config.json      存储策略与 DeepSeek endpoint
-~/.dscode/auth.json        仅当前用户可读的凭证回退
+~/.dscode/auth.json        当前 home 的凭证文件（仅当前用户可读写）
 ~/.dscode/credential-metadata.json  不含密钥的钥匙串索引
 ~/.dscode/state.sqlite     会话元数据与桌面运行状态
 ~/.dscode/skills/          全局 skills
@@ -125,7 +124,10 @@ DSCode 的全局文件默认保存在 `~/.dscode`：
 }
 ```
 
-凭证模式支持 `auto`、`keyring`、`file`。系统钥匙串按 provider 存储凭证，不同的 `DSCODE_HOME`
+凭证模式默认是 `auto`：已有凭证就地更新；同一 provider 两处都有时，优先使用当前 home 的 `auth.json`。
+新凭证优先存入系统钥匙串，无终端的进程通常使用文件。钥匙串锁定时不会改存文件。
+`dscode logout` 只删除当前选中的已保存凭证。`file` 和 `keyring` 只使用指定位置，standalone 版固定用 `file`。
+系统钥匙串按 provider 存储凭证，不同的 `DSCODE_HOME`
 或 `--agent-dir` 共用同一份条目。要隔离已保存的凭证，请在登录前将各独立 home 的 `config.json`
 设为 `"cli_auth_credentials_store": "file"`。这样凭证只保存在对应 home 的 `auth.json`，不会读写
 共享的系统钥匙串。
