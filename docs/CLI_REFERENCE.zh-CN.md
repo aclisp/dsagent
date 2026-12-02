@@ -144,6 +144,11 @@ fullscreen 模式下，正常完成的执行段会自动把中间说明和工具
 确认等待和重试。fullscreen 搜索覆盖已展开内容，导出保留完整记录；regular 模式与退出时
 输出到终端的对话记录保持平铺。
 
+`~/.dscode/settings.json` 未设置 `cacheWarming` 时，沿用 Pi 的 `idle` 默认值：运行期间以及两轮之间
+最多 30 分钟内，Pi 可能向提供商重发上一请求，为符合条件的提示词缓存续期。这些请求可能计费。
+设为 `"streaming"` 可限制为仅在运行期间续期，`"off"` 则完全关闭。已有设置不会被覆盖。
+`/status` 可查看缓存续期的用量和预估费用。
+
 可用 `DSCODE_HOME` 修改整个目录，也可以用 `dscode --agent-dir <dir>` 覆盖本次启动的 home。
 `--agent-dir` 的相对路径以启动目录为准，不受 `-C` 影响。用 `DSCODE_SESSIONS_DIR` 可单独修改
 会话目录。DSCode 不使用继承的 `PI_CODING_AGENT_DIR` 来选择 home 目录。项目 skills 建议使用可移植的

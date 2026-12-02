@@ -66,20 +66,18 @@ describe("DSCode home", () => {
     if (process.platform !== "win32") expect((await fs.stat(trust)).mode & 0o777).toBe(0o600);
   });
 
-  it("disables cache warming by default without replacing runtime preferences", async () => {
+  it("leaves cache warming to Pi without changing existing preferences", async () => {
     const home = await temporaryDirectory();
     process.env.DSCODE_HOME = home;
     process.env.DSCODE_SESSIONS_DIR = path.join(home, "sessions");
     const settingsPath = path.join(home, "settings.json");
-    await fs.writeFile(settingsPath, JSON.stringify({ theme: "custom" }));
     await initializeDSCodeHome();
-    expect(JSON.parse(await fs.readFile(settingsPath, "utf8"))).toEqual({
-      theme: "custom", cacheWarming: "off",
-    });
-    const optedIn = '{"theme":"custom","cacheWarming":"idle"}\n';
-    await fs.writeFile(settingsPath, optedIn);
-    await initializeDSCodeHome();
-    expect(await fs.readFile(settingsPath, "utf8")).toBe(optedIn);
+    await expect(fs.stat(settingsPath)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const settings of ['{"theme":"custom"}\n', '{"cacheWarming":"off"}\n']) {
+      await fs.writeFile(settingsPath, settings);
+      await initializeDSCodeHome();
+      expect(await fs.readFile(settingsPath, "utf8")).toBe(settings);
+    }
   });
 
   async function temporaryDirectory(): Promise<string> {

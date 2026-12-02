@@ -159,9 +159,11 @@ Elapsed time includes model requests, tools, confirmation waits, and retries, us
 the existing user and final-answer entry timestamps. Fullscreen search covers expanded
 content; exports retain the full session. Regular mode and exit transcripts remain flat.
 
-Cache warming defaults to `off` to avoid additional model requests after an upgrade. To opt in,
-set `"cacheWarming": "streaming"` (during runs) or `"cacheWarming": "idle"` (also between runs)
-in `~/.dscode/settings.json`. `/status` includes cache-warming usage and estimated cost.
+When `cacheWarming` is unset in `~/.dscode/settings.json`, Pi defaults to `idle`: it may resend
+the last request to the provider to refresh an eligible prompt cache during a run and for up to
+30 minutes between runs. Refreshes can incur charges. Use `"streaming"` to limit refreshes to
+active runs, or `"off"` to disable them. Existing settings are preserved. `/status` includes
+cache-warming usage and estimated cost.
 
 Set `DSCODE_HOME` to relocate the directory, or use `dscode --agent-dir <dir>` to override it for
 one invocation. Relative `--agent-dir` paths are resolved from the directory where you launch

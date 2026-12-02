@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { ensureDSCodeRuntimeDefaults } from "./runtime-defaults.ts";
 import { isStandalone } from "./distribution.ts";
 
 /** Apply the CLI home override before any profile reads or workspace changes. */
@@ -58,7 +57,6 @@ export async function initializeDSCodeHome(): Promise<string> {
       await fs.chmod(path.join(home, file), 0o600).catch(() => undefined);
     }
   }
-  await ensureDSCodeRuntimeDefaults(home);
   await fs.mkdir(sessions, { recursive: true, mode: 0o700 });
   await fs.chmod(sessions, 0o700).catch(() => undefined);
   await fs.mkdir(getDSCodeArchivedSessionsDir(), { recursive: true, mode: 0o700 });
