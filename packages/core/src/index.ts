@@ -43,7 +43,6 @@ export {
   getDSCodeHome,
   getDSCodeSessionsDir,
   initializeDSCodeHome,
-  migrateLegacyDSCodeHome,
   partitionExistingSessions,
   partitionSessionFile,
   type PartitionedSessionPath,

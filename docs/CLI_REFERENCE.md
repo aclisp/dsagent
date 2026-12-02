@@ -167,9 +167,8 @@ Set `DSCODE_HOME` to relocate the directory, or use `dscode --agent-dir <dir>` t
 one invocation. Relative `--agent-dir` paths are resolved from the directory where you launch
 DSCode, not the directory specified by `-C`.
 Use `DSCODE_SESSIONS_DIR` to relocate only session history. DSCode does not use an inherited
-`PI_CODING_AGENT_DIR` to select its home directory. Existing files under `~/.dscode/agent` are
-copied into the new layout on first launch without deleting or overwriting anything. Project skills
-should use the portable `.agents/skills/` convention.
+`PI_CODING_AGENT_DIR` to select its home directory. Project skills should use the portable
+`.agents/skills/` convention.
 
 Use the exit hint to resume a TUI session manually. The command includes the workspace, so you
 can run it from a different directory. Terminal-driven automatic resume (OSC 7577) is not enabled

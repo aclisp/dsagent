@@ -146,8 +146,7 @@ fullscreen 模式下，正常完成的执行段会自动把中间说明和工具
 
 可用 `DSCODE_HOME` 修改整个目录，也可以用 `dscode --agent-dir <dir>` 覆盖本次启动的 home。
 `--agent-dir` 的相对路径以启动目录为准，不受 `-C` 影响。用 `DSCODE_SESSIONS_DIR` 可单独修改
-会话目录。DSCode 不使用继承的 `PI_CODING_AGENT_DIR` 来选择 home 目录。首次启动会把旧的
-`~/.dscode/agent` 内容无损复制到新目录，不删除、不覆盖已有文件。项目 skills 建议使用可移植的
+会话目录。DSCode 不使用继承的 `PI_CODING_AGENT_DIR` 来选择 home 目录。项目 skills 建议使用可移植的
 `.agents/skills/` 约定。
 
 可以复制退出提示里的命令手动恢复 TUI 会话。命令包含工作区路径，可以从其他目录执行。
