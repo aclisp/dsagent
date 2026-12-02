@@ -10,11 +10,9 @@ interface DSCodePiSettings {
   tuiMode?: "regular" | "fullscreen";
   fullscreenExitOutput?: "transcript" | "resume-hint";
   fullscreenScrollbar?: "auto" | "always" | "hidden";
-  dscodeUiDefaultsVersion?: number;
   [key: string]: unknown;
 }
 
-const CURRENT_UI_DEFAULTS_VERSION = 2;
 const ADAPTIVE_THEME = "dscode-light/dscode-dark";
 
 /** Apply DSCode's startup surface, cursor, and TUI defaults without replacing preferences. */
@@ -27,11 +25,8 @@ export async function ensureDSCodeUiDefaults(agentDirectory: string): Promise<vo
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
   }
   let changed = false;
-  if ((settings.dscodeUiDefaultsVersion ?? 0) < CURRENT_UI_DEFAULTS_VERSION) {
-    if (settings.theme === undefined || settings.theme === "light/dark") {
-      settings.theme = ADAPTIVE_THEME;
-    }
-    settings.dscodeUiDefaultsVersion = CURRENT_UI_DEFAULTS_VERSION;
+  if (settings.theme === undefined) {
+    settings.theme = ADAPTIVE_THEME;
     changed = true;
   }
   if (settings.quietStartup === undefined) {

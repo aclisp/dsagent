@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 
 describe("DSCode UI defaults", () => {
-  it("migrates the previous adaptive default while retaining other preferences", async () => {
+  it("preserves an explicit adaptive theme and leaves existing version markers alone", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({
@@ -22,12 +22,12 @@ describe("DSCode UI defaults", () => {
     }));
     await ensureDSCodeUiDefaults(directory);
     const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
-    expect(settings.theme).toBe("dscode-light/dscode-dark");
+    expect(settings.theme).toBe("light/dark");
     expect(settings.quietStartup).toBe(false);
-    expect(settings.dscodeUiDefaultsVersion).toBe(2);
-    const migrated = await fs.readFile(path.join(directory, "settings.json"), "utf8");
+    expect(settings.dscodeUiDefaultsVersion).toBe(1);
+    const initialized = await fs.readFile(path.join(directory, "settings.json"), "utf8");
     await ensureDSCodeUiDefaults(directory);
-    expect(await fs.readFile(path.join(directory, "settings.json"), "utf8")).toBe(migrated);
+    expect(await fs.readFile(path.join(directory, "settings.json"), "utf8")).toBe(initialized);
   });
 
   it.each(["light", "dark"])("keeps the explicit %s theme without a version marker", async (theme) => {
@@ -35,12 +35,7 @@ describe("DSCode UI defaults", () => {
     temporaryDirectories.push(directory);
     await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ theme }));
     await ensureDSCodeUiDefaults(directory);
-    const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8")) as {
-      theme: string;
-      quietStartup: boolean;
-      showHardwareCursor: boolean;
-      dscodeUiDefaultsVersion: number;
-    };
+    const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
     expect(settings).toEqual({
       theme,
       quietStartup: true,
@@ -50,7 +45,6 @@ describe("DSCode UI defaults", () => {
       tuiMode: "fullscreen",
       fullscreenExitOutput: "transcript",
       fullscreenScrollbar: "hidden",
-      dscodeUiDefaultsVersion: 2,
     });
   });
 
@@ -68,11 +62,10 @@ describe("DSCode UI defaults", () => {
       tuiMode: "fullscreen",
       fullscreenExitOutput: "transcript",
       fullscreenScrollbar: "hidden",
-      dscodeUiDefaultsVersion: 2,
     });
   });
 
-  it("respects explicit preferences after the adaptive-theme migration", async () => {
+  it("does not rewrite a fully configured settings file", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     const contents = `${JSON.stringify({
@@ -91,19 +84,18 @@ describe("DSCode UI defaults", () => {
     expect(await fs.readFile(path.join(directory, "settings.json"), "utf8")).toBe(contents);
   });
 
-  it("adds TUI defaults to existing UI settings without rerunning migrations", async () => {
+  it("applies the default theme when missing even if a version marker is present", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({
-      theme: "light",
       quietStartup: false,
       collapseChangelog: true,
       showHardwareCursor: false,
-      dscodeUiDefaultsVersion: 1,
+      dscodeUiDefaultsVersion: 2,
     }));
     await ensureDSCodeUiDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
-      theme: "light",
+      theme: "dscode-light/dscode-dark",
       quietStartup: false,
       collapseChangelog: true,
       showHardwareCursor: false,
@@ -115,7 +107,7 @@ describe("DSCode UI defaults", () => {
     });
   });
 
-  it("keeps custom themes while recording the migration", async () => {
+  it("keeps custom themes", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     await fs.writeFile(
@@ -132,7 +124,6 @@ describe("DSCode UI defaults", () => {
       tuiMode: "fullscreen",
       fullscreenExitOutput: "transcript",
       fullscreenScrollbar: "hidden",
-      dscodeUiDefaultsVersion: 2,
     });
   });
 });
