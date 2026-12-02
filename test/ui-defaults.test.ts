@@ -30,10 +30,10 @@ describe("DSCode UI defaults", () => {
     expect(await fs.readFile(path.join(directory, "settings.json"), "utf8")).toBe(migrated);
   });
 
-  it("migrates a persisted built-in theme to automatic light/dark mode once", async () => {
+  it.each(["light", "dark"])("keeps the explicit %s theme without a version marker", async (theme) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
-    await fs.writeFile(path.join(directory, "settings.json"), '{"theme":"light"}\n');
+    await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ theme }));
     await ensureDSCodeUiDefaults(directory);
     const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8")) as {
       theme: string;
@@ -42,7 +42,7 @@ describe("DSCode UI defaults", () => {
       dscodeUiDefaultsVersion: number;
     };
     expect(settings).toEqual({
-      theme: "dscode-light/dscode-dark",
+      theme,
       quietStartup: true,
       collapseChangelog: true,
       showHardwareCursor: true,
