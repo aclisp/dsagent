@@ -81,8 +81,7 @@ const STANDALONE_DOCS = [
 
 interface DiffEntryData {
   checkpointId: string;
-  patch: string;
-  files?: Array<{ path: string; status: string; diff: string }>;
+  files: Array<{ path: string; status: string; diff: string }>;
 }
 
 interface CheckpointTurnState {
@@ -1321,16 +1320,12 @@ function registerEntryRenderers(pi: ExtensionAPI): void {
   pi.registerEntryRenderer<DiffEntryData>(
     DIFF_ENTRY,
     (entry, _options, theme) =>
-      entry.data
+      Array.isArray(entry.data?.files)
         ? new Text(
-            `${brandBlue(`diff ${entry.data.checkpointId}`, theme)}\n${
-              entry.data.files
-                ? entry.data.files.map((file) =>
-                    // Pi's diff generator can leave a final CR after dropping its paired LF.
-                    `${theme.fg("muted", `${file.path} (${file.status})`)}\n${renderDiff(normalizeDisplayText(file.diff).replace(/\n$/, ""))}`,
-                  ).join("\n\n")
-                : colorPatch(entry.data.patch, theme)
-            }`,
+            `${brandBlue(`diff ${entry.data.checkpointId}`, theme)}\n${entry.data.files.map((file) =>
+              // Pi's diff generator can leave a final CR after dropping its paired LF.
+              `${theme.fg("muted", `${file.path} (${file.status})`)}\n${renderDiff(normalizeDisplayText(file.diff).replace(/\n$/, ""))}`,
+            ).join("\n\n")}`,
             0,
             0,
           )
