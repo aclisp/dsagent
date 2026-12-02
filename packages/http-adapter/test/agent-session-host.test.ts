@@ -376,6 +376,7 @@ describe("createAgentSessionHost", { concurrent: false }, () => {
     expect(() =>
       parseHttpRuntimeArgs(["--web"]),
     ).toThrow("Unsupported direct session argument");
+    expect(() => parseHttpRuntimeArgs(["--no-resume"])).toThrow("Unsupported direct session argument: --no-resume");
   });
 
   it.each(["ask", "auto", "full"])("supports %s with an explicit read-only sandbox", (permission) => {

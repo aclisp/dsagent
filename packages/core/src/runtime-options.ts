@@ -148,8 +148,6 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
       const file = takeValue();
       additionalSkillPaths.push(file);
       forwarded.push("--skill", file);
-    } else if (flag === "--no-resume") {
-      // Pi starts a new persisted session unless --continue/--resume is passed.
     } else if (flag === "--help" || flag === "-h") {
       help = true;
     } else if (

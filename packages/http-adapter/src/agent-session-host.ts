@@ -394,7 +394,6 @@ const BOOLEAN_RUNTIME_FLAGS = new Set([
   "--no-tools",
   "--no-mcp",
   "--no-skills",
-  "--no-resume",
 ]);
 const THINKING_LEVELS: readonly ThinkingLevel[] = [
   "off",

@@ -68,7 +68,7 @@ and branches. Users manage disk usage through explicit cleanup.
 
 `createHttpAdapter({ runtimeArgs })` forwards a fixed allowlist of DSCode CLI flags to every
 session — values: `--provider --base-url --transport --permission --sandbox --effort
---model --tools`; booleans: `--network --no-tools --no-mcp --no-resume`. Anything else is rejected
+--model --tools`; booleans: `--network --no-tools --no-mcp --no-skills`. Anything else is rejected
 with `Unsupported direct session argument`. The agent's working directory is always the workspace
 path, never client-controlled.
 
