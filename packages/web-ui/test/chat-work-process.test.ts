@@ -275,9 +275,10 @@ it("clears the fallback and observation when an optimistic turn is discarded", (
   expect(activity()).toBeNull();
 });
 
-it("names web tools and distinguishes unknown MCP and extension tools", () => {
-  expect(["web_search", "web_fetch", "mcp__example__custom", "custom_extension_tool"].map(toolLabel)).toEqual([
-    "搜索网页", "读取网页", "调用工具", "执行操作",
+it("names known tools and distinguishes unknown MCP and extension tools", () => {
+  const tools = ["ls", "write", "write_stdin", "web_search", "web_fetch", "mcp__example__custom", "custom_extension_tool"];
+  expect(tools.map(toolLabel)).toEqual([
+    "查看文件夹", "保存文件", "查看进度", "搜索网页", "读取网页", "使用工具", "执行操作",
   ]);
 });
 

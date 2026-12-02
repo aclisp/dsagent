@@ -1,12 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getDSCodeHome,
   getDSCodeSessionsDir,
   initializeDSCodeHome,
-  migrateLegacyDSCodeHome,
 } from "../packages/core/src/home.ts";
 
 describe("DSCode home", () => {
@@ -19,6 +18,8 @@ describe("DSCode home", () => {
   };
 
   afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     restore("DSCODE_HOME", originalEnvironment.home);
     restore("DSCODE_SESSIONS_DIR", originalEnvironment.sessions);
     restore("PI_CODING_AGENT_DIR", originalEnvironment.piHome);
@@ -45,38 +46,38 @@ describe("DSCode home", () => {
     await expect(fs.stat(path.join(root, "history"))).resolves.toBeDefined();
   });
 
-  it("copies legacy agent resources upward without overwriting new files", async () => {
+  it("does not import files from an agent subdirectory during default-home startup", async () => {
     const root = await temporaryDirectory();
     const home = path.join(root, ".dscode");
-    await fs.mkdir(path.join(home, "agent", "skills", "legacy"), { recursive: true });
-    await fs.writeFile(path.join(home, "agent", "auth.json"), '{"deepseek":{"key":"old"}}\n');
-    await fs.writeFile(path.join(home, "agent", "settings.json"), '{"theme":"old"}\n');
-    await fs.writeFile(path.join(home, "agent", "skills", "legacy", "SKILL.md"), "legacy\n");
-    await fs.writeFile(path.join(home, "settings.json"), '{"theme":"new"}\n');
+    vi.spyOn(os, "homedir").mockReturnValue(root);
+    vi.stubEnv("DSCODE_HOME", undefined);
+    vi.stubEnv("DSCODE_SESSIONS_DIR", undefined);
+    vi.stubEnv("DSCODE_ARCHIVED_SESSIONS_DIR", undefined);
+    await fs.mkdir(path.join(home, "agent"), { recursive: true });
+    await fs.writeFile(path.join(home, "agent", "auth.json"), "{}\n");
+    const trust = path.join(home, "trust.json");
+    await fs.writeFile(trust, "{}\n");
+    await fs.chmod(trust, 0o644);
 
-    const migrated = await migrateLegacyDSCodeHome(home);
+    expect(await initializeDSCodeHome()).toBe(home);
 
-    expect(migrated).toEqual(expect.arrayContaining(["auth.json", "skills"]));
-    expect(migrated).not.toContain("settings.json");
-    expect(await fs.readFile(path.join(home, "settings.json"), "utf8")).toContain("new");
-    expect(await fs.readFile(path.join(home, "skills", "legacy", "SKILL.md"), "utf8"))
-      .toBe("legacy\n");
+    await expect(fs.stat(path.join(home, "auth.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await fs.readFile(path.join(home, "agent", "auth.json"), "utf8")).toBe("{}\n");
+    if (process.platform !== "win32") expect((await fs.stat(trust)).mode & 0o777).toBe(0o600);
   });
 
-  it("disables cache warming by default without replacing runtime preferences", async () => {
+  it("leaves cache warming to Pi without changing existing preferences", async () => {
     const home = await temporaryDirectory();
     process.env.DSCODE_HOME = home;
     process.env.DSCODE_SESSIONS_DIR = path.join(home, "sessions");
     const settingsPath = path.join(home, "settings.json");
-    await fs.writeFile(settingsPath, JSON.stringify({ theme: "custom" }));
     await initializeDSCodeHome();
-    expect(JSON.parse(await fs.readFile(settingsPath, "utf8"))).toEqual({
-      theme: "custom", cacheWarming: "off",
-    });
-    const optedIn = '{"theme":"custom","cacheWarming":"idle"}\n';
-    await fs.writeFile(settingsPath, optedIn);
-    await initializeDSCodeHome();
-    expect(await fs.readFile(settingsPath, "utf8")).toBe(optedIn);
+    await expect(fs.stat(settingsPath)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const settings of ['{"theme":"custom"}\n', '{"cacheWarming":"off"}\n']) {
+      await fs.writeFile(settingsPath, settings);
+      await initializeDSCodeHome();
+      expect(await fs.readFile(settingsPath, "utf8")).toBe(settings);
+    }
   });
 
   async function temporaryDirectory(): Promise<string> {

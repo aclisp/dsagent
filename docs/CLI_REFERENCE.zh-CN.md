@@ -66,8 +66,7 @@ provider 默认值（DeepSeek 为 `max`，其他 provider 为 `medium`）。配�
 CLI 子 agent 使用相同规则，不会隐式继承父会话当前的力度。
 
 配置 DeepSeek 时，DSCode 会遮罩 API key，然后提供可选的 API base URL；直接回车使用
-`https://api.deepseek.com`，也可以填写兼容 DeepSeek/OpenAI 的第三方网关。默认优先把凭证保存到
-操作系统钥匙串；无 UI 进程或钥匙串不可用时回退到权限为 `0600` 的 `~/.dscode/auth.json`。
+`https://api.deepseek.com`，也可以填写兼容 DeepSeek/OpenAI 的第三方网关。
 endpoint 保存到权限为 `0600` 的 `~/.dscode/config.json`。
 优先级为 `--base-url`、`DEEPSEEK_BASE_URL`、本地保存值、DeepSeek 官方地址。如果不希望保存密钥：
 
@@ -100,7 +99,7 @@ DSCode 的全局文件默认保存在 `~/.dscode`：
 ```text
 ~/.dscode/settings.json    TUI 与运行时偏好
 ~/.dscode/config.json      存储策略与 DeepSeek endpoint
-~/.dscode/auth.json        仅当前用户可读的凭证回退
+~/.dscode/auth.json        当前 home 的凭证文件（仅当前用户可读写）
 ~/.dscode/credential-metadata.json  不含密钥的钥匙串索引
 ~/.dscode/state.sqlite     会话元数据与桌面运行状态
 ~/.dscode/skills/          全局 skills
@@ -125,7 +124,10 @@ DSCode 的全局文件默认保存在 `~/.dscode`：
 }
 ```
 
-凭证模式支持 `auto`、`keyring`、`file`。系统钥匙串按 provider 存储凭证，不同的 `DSCODE_HOME`
+凭证模式默认是 `auto`：已有凭证就地更新；同一 provider 两处都有时，优先使用当前 home 的 `auth.json`。
+新凭证优先存入系统钥匙串，无终端的进程通常使用文件。钥匙串锁定时不会改存文件。
+`dscode logout` 只删除当前选中的已保存凭证。`file` 和 `keyring` 只使用指定位置，standalone 版固定用 `file`。
+系统钥匙串按 provider 存储凭证，不同的 `DSCODE_HOME`
 或 `--agent-dir` 共用同一份条目。要隔离已保存的凭证，请在登录前将各独立 home 的 `config.json`
 设为 `"cli_auth_credentials_store": "file"`。这样凭证只保存在对应 home 的 `auth.json`，不会读写
 共享的系统钥匙串。
@@ -144,10 +146,14 @@ fullscreen 模式下，正常完成的执行段会自动把中间说明和工具
 确认等待和重试。fullscreen 搜索覆盖已展开内容，导出保留完整记录；regular 模式与退出时
 输出到终端的对话记录保持平铺。
 
+`~/.dscode/settings.json` 未设置 `cacheWarming` 时，沿用 Pi 的 `idle` 默认值：运行期间以及两轮之间
+最多 30 分钟内，Pi 可能向提供商重发上一请求，为符合条件的提示词缓存续期。这些请求可能计费。
+设为 `"streaming"` 可限制为仅在运行期间续期，`"off"` 则完全关闭。已有设置不会被覆盖。
+`/status` 可查看缓存续期的用量和预估费用。
+
 可用 `DSCODE_HOME` 修改整个目录，也可以用 `dscode --agent-dir <dir>` 覆盖本次启动的 home。
 `--agent-dir` 的相对路径以启动目录为准，不受 `-C` 影响。用 `DSCODE_SESSIONS_DIR` 可单独修改
-会话目录。DSCode 不使用继承的 `PI_CODING_AGENT_DIR` 来选择 home 目录。首次启动会把旧的
-`~/.dscode/agent` 内容无损复制到新目录，不删除、不覆盖已有文件。项目 skills 建议使用可移植的
+会话目录。DSCode 不使用继承的 `PI_CODING_AGENT_DIR` 来选择 home 目录。项目 skills 建议使用可移植的
 `.agents/skills/` 约定。
 
 可以复制退出提示里的命令手动恢复 TUI 会话。命令包含工作区路径，可以从其他目录执行。
@@ -652,6 +658,7 @@ Release 并发布 full 和 lean Docker Hub 镜像。详细流程见 [Releasing D
 服务随 TUI 进程退出而停止，SSH 使用时可通过 tmux 保持进程。
 
 `/web` 启动时使用 `/name` 设置的会话名作为网页聊天的显示名；未命名时仍显示 `Steve Code`。
+在网页执行 `/clear` 会新建会话，但保留交接时设置的会话名；即使还没发消息就用 `/tui` 接回，名字也会保留。
 
 输入 `/web` 后直接回车按默认设置启动，输入空格查看可用选项。按 Tab 补全选项，开始输入值时会依次建议
 匹配的工作目录保存值、全局默认值和内置默认值，重复值只显示一次。自动生成的访问地址不会作为 `--url` 候选插入。

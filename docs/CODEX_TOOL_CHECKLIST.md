@@ -662,7 +662,7 @@ DSCode
   display of CR-separated progress updates as separate lines. This prevents
   ANSI styling from separating CRLF into two line breaks and restores Pi's added/removed diff
   colors. Apply the shared helper to tool results, expanded call details, managed-process
-  styling, patch previews/summaries, and saved `/diff` rendering (including legacy patches).
+  styling, patch previews/summaries, and saved per-file `/diff` rendering.
   Omit a final normalized newline in generated diffs: Pi can leave the CR of the final CRLF
   after removing its LF. Preserve spaces so empty added/removed lines still parse correctly.
   File contents, checkpoint snapshots, saved patches/diffs, and model-visible tool results retain

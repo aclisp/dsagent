@@ -472,10 +472,6 @@ describe("checkpoint extension commands", () => {
     const checkpoint = harness.entries.find((entry) => entry.customType === "dscode-checkpoint")!.data as any;
     const entry = harness.renderers.get("dscode-checkpoint")!({ data: checkpoint }, { expanded: true }, ansiTheme);
     expect(lines(entry).slice(1)).toEqual(patchLines);
-    const legacy = harness.renderers.get("dscode-diff")!(
-      { data: { checkpointId: "legacy", patch } }, { expanded: false }, ansiTheme,
-    );
-    expect(lines(legacy).slice(1)).toEqual(patchLines);
 
     await harness.commands.get("diff")!.handler("", harness.ctx);
     const saved = harness.entries.at(-1)!.data as any;
@@ -582,7 +578,8 @@ describe("checkpoint extension commands", () => {
     expect(rendered).toContain("config.txt (modified)");
     expect(rendered).toContain("⟦1000⟧");
     expect(rendered).toContain("⟦2000⟧");
-    expect(render({ checkpointId: "legacy", patch })).toContain("*** Begin Patch");
+    expect(renderers.get("dscode-diff")({ data: { checkpointId: "legacy", patch } },
+      { expanded: false }, createTestTheme())).toBeUndefined();
     await fs.writeFile(path.join(root, "config.txt"), "timeout = 2000\n");
 
     confirm.mockResolvedValueOnce(false);

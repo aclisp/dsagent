@@ -297,7 +297,10 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     assert.equal((await fetch(`${origin}/v1/sessions/${id}`, { method: "DELETE" })).status, 204);
     const cleared = await (await fetch(`${origin}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspaceId: nextWorkspaceId }) })).json();
     assert.notEqual(cleared.id, id);
+    id = cleared.id;
+    assert.deepEqual((await history()).messages, []);
     await takeBack();
+    await command("/name", "Session name: Handoff & Review");
     await command("TUI_AFTER_CLEAR", "handoff reply 4");
     assert.doesNotMatch(JSON.stringify(requests[3].input), /WEB_CONTINUED|TUI_BEFORE_HANDOFF/);
     assert.equal(requests[3].reasoning.effort, "max");
@@ -305,14 +308,14 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     assert.deepEqual(preferences, { cli_auth_credentials_store: "file", sentinel: "preserve",
       web: { port: globalPort, workspaces: { [localWorkspace]: { id: workspaceId, port } } } });
     await command("/web");
-    const unnamedChatPage = await webResponse(privateUrl, "restarted Web serving the workspace conversation");
-    assert.equal(unnamedChatPage.status, 200, "the saved URL also serves a different conversation in the workspace");
-    assert.match(await unnamedChatPage.text(), /<title>与 Steve Code 私聊<\/title>/);
-    const unnamedDebugPage = await fetch(debugUrl);
-    assert.equal(unnamedDebugPage.status, 200);
-    const unnamedDebugHtml = await unnamedDebugPage.text();
-    assert.match(unnamedDebugHtml, /<title>Steve Code — Debug<\/title>/);
-    assert.match(unnamedDebugHtml, /<h1>Steve Code<\/h1>/);
+    const restartedChatPage = await webResponse(privateUrl, "restarted Web serving the workspace conversation");
+    assert.equal(restartedChatPage.status, 200, "the saved URL also serves a different conversation in the workspace");
+    assert.match(await restartedChatPage.text(), /<title>与 Handoff &amp; Review 私聊<\/title>/);
+    const restartedDebugPage = await fetch(debugUrl);
+    assert.equal(restartedDebugPage.status, 200);
+    const restartedDebugHtml = await restartedDebugPage.text();
+    assert.match(restartedDebugHtml, /<title>Handoff &amp; Review — Debug<\/title>/);
+    assert.match(restartedDebugHtml, /<h1>Handoff &amp; Review<\/h1>/);
     const latest = await (await fetch(`${origin}/v1/sessions?workspaceId=${workspaceId}`)).json();
     id = latest.sessions[0].session.id;
     assert.notEqual(id, cleared.id);

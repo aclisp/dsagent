@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getWebWorkspaceSettings, saveWebWorkspaceSettings } from "./settings.ts";
-import { loadSessionPosition, type DSCodeSessionRuntime, type SessionPosition } from "./session-handoff.ts";
+import { loadSessionPosition, type DSCodeSessionRuntime, type SessionHandoff, type SessionPosition } from "./session-handoff.ts";
 import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
 
 export interface WebPreferences {
@@ -16,7 +16,7 @@ export interface WebContinuationService {
   activate?(): void;
   status?(): string;
   /** Synchronously close request admission and check all runtime/job state. */
-  prepareTakeback(): SessionPosition | null;
+  prepareTakeback(): SessionHandoff;
   close(): Promise<void>;
 }
 
@@ -277,7 +277,7 @@ export class WebContinuationController {
             throw new Error(`Return the TUI to ${this.workspace} before running /tui. Use /resume to select a session in that workspace.`);
           }
           // No await between the Web idle check and closing admission.
-          const position = this.service.prepareTakeback();
+          const { position, sessionName } = this.service.prepareTakeback();
           this.transitioning = true;
           try {
             await this.close();
@@ -285,7 +285,12 @@ export class WebContinuationController {
             replacing = true;
             const controller = this;
             const result = await ctx.newSession({
-              ...(position ? { setup: async (manager) => loadSessionPosition(manager, position) } : {}),
+              ...(position || sessionName ? {
+                setup: async (manager) => {
+                  if (position) loadSessionPosition(manager, position);
+                  else if (sessionName) manager.appendSessionInfo(sessionName);
+                },
+              } : {}),
               withSession: async (fresh) => {
                 await controller.current!.runtime.restoreOptions(options);
                 controller.remind();

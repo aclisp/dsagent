@@ -43,7 +43,6 @@ export {
   getDSCodeHome,
   getDSCodeSessionsDir,
   initializeDSCodeHome,
-  migrateLegacyDSCodeHome,
   partitionExistingSessions,
   partitionSessionFile,
   type PartitionedSessionPath,
@@ -95,7 +94,7 @@ export {
 } from "./vision-cli.ts";
 export { DSCODE_VERSION } from "./version.ts";
 export { createDSCodePiBuiltins } from "./pi-builtins.ts";
-export { loadSessionPosition, type SessionPosition, type DSCodeSessionRuntime } from "./session-handoff.ts";
+export { loadSessionPosition, type SessionHandoff, type SessionPosition, type DSCodeSessionRuntime } from "./session-handoff.ts";
 export {
   webOrigin,
   type WebPreferences,

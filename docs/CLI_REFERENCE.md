@@ -72,9 +72,7 @@ ahead of settings and provider defaults; CLI and environment overrides still tak
 CLI children follow the same rules and do not implicitly inherit the parent's live effort.
 
 When configuring DeepSeek, DSCode masks the API key, then offers an optional API base URL. Press Enter to use
-`https://api.deepseek.com`, or enter a DeepSeek/OpenAI-compatible gateway URL. By default, credentials
-use the operating system keyring; `~/.dscode/auth.json` is the owner-only fallback for headless hosts
-or unavailable keyring services. The endpoint is stored in `~/.dscode/config.json` with `0600`
+`https://api.deepseek.com`, or enter a DeepSeek/OpenAI-compatible gateway URL. The endpoint is stored in `~/.dscode/config.json` with `0600`
 permissions. Resolution order is `--base-url`, `DEEPSEEK_BASE_URL`, saved config, then the official
 DeepSeek URL. To avoid storing a key:
 
@@ -107,7 +105,7 @@ DSCode stores its global files under `~/.dscode` by default:
 ```text
 ~/.dscode/settings.json    TUI and runtime preferences
 ~/.dscode/config.json      DSCode storage policy and DeepSeek endpoint
-~/.dscode/auth.json        Owner-only credential fallback
+~/.dscode/auth.json        Credentials stored in this home (owner-only)
 ~/.dscode/credential-metadata.json  Non-secret keyring index
 ~/.dscode/state.sqlite     Thread metadata and desktop runtime state
 ~/.dscode/skills/          Global skills
@@ -133,7 +131,11 @@ Credential, history, and snapshot retention settings can be configured in `~/.ds
 }
 ```
 
-Credential modes are `auto`, `keyring`, and `file`. System keyring entries are shared by provider
+The default credential mode is `auto`. Existing credentials stay where they are; if both stores have
+the same provider, this home's `auth.json` wins. New logins use the system keyring when enabled;
+headless sessions normally use the file. A locked keyring does not trigger a write to disk.
+`dscode logout` removes only the selected stored credential. `file` and `keyring` use only that store;
+standalone always uses `file`. System keyring entries are shared by provider
 across `DSCODE_HOME` and `--agent-dir` selections. To keep stored credentials separate, set
 `"cli_auth_credentials_store": "file"` in each isolated home's `config.json` before signing in.
 This keeps credentials in that home's `auth.json` without reading or updating the shared keyring.
@@ -159,17 +161,18 @@ Elapsed time includes model requests, tools, confirmation waits, and retries, us
 the existing user and final-answer entry timestamps. Fullscreen search covers expanded
 content; exports retain the full session. Regular mode and exit transcripts remain flat.
 
-Cache warming defaults to `off` to avoid additional model requests after an upgrade. To opt in,
-set `"cacheWarming": "streaming"` (during runs) or `"cacheWarming": "idle"` (also between runs)
-in `~/.dscode/settings.json`. `/status` includes cache-warming usage and estimated cost.
+When `cacheWarming` is unset in `~/.dscode/settings.json`, Pi defaults to `idle`: it may resend
+the last request to the provider to refresh an eligible prompt cache during a run and for up to
+30 minutes between runs. Refreshes can incur charges. Use `"streaming"` to limit refreshes to
+active runs, or `"off"` to disable them. Existing settings are preserved. `/status` includes
+cache-warming usage and estimated cost.
 
 Set `DSCODE_HOME` to relocate the directory, or use `dscode --agent-dir <dir>` to override it for
 one invocation. Relative `--agent-dir` paths are resolved from the directory where you launch
 DSCode, not the directory specified by `-C`.
 Use `DSCODE_SESSIONS_DIR` to relocate only session history. DSCode does not use an inherited
-`PI_CODING_AGENT_DIR` to select its home directory. Existing files under `~/.dscode/agent` are
-copied into the new layout on first launch without deleting or overwriting anything. Project skills
-should use the portable `.agents/skills/` convention.
+`PI_CODING_AGENT_DIR` to select its home directory. Project skills should use the portable
+`.agents/skills/` convention.
 
 Use the exit hint to resume a TUI session manually. The command includes the workspace, so you
 can run it from a different directory. Terminal-driven automatic resume (OSC 7577) is not enabled
@@ -421,6 +424,8 @@ while Web is running; run `/tui` before continuing in the TUI.
 
 If the conversation has a name (set with `/name`), `/web` uses it as the chat
 display name when it starts. Unnamed conversations use `Steve Code`.
+In this Web handoff, `/clear` starts a new conversation with the same explicit
+name, even if you run `/tui` before sending another message.
 
 Press Enter after `/web` to start with defaults, or type a space to see the
 options. Use Tab to select an option, then start typing its value to see matching

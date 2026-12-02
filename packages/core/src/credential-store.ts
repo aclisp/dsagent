@@ -16,6 +16,19 @@ const LOCK_STALE_MS = 30_000;
 const LOCK_TIMEOUT_MS = 15_000;
 
 type CredentialData = Record<string, Credential>;
+type StorageLocation = "file" | "keyring";
+interface StoredCredentialInfo extends CredentialInfo {
+  source: StorageLocation;
+  alsoInKeyring?: boolean;
+}
+interface Removal {
+  source: StorageLocation;
+  alsoInKeyring?: boolean;
+}
+interface DSCodeCredentialStore extends CredentialStore {
+  list(...args: Parameters<CredentialStore["list"]>): Promise<readonly StoredCredentialInfo[]>;
+  remove(providerId: string): Promise<Removal | undefined>;
+}
 
 interface CredentialMetadata {
   version: 1;
@@ -44,7 +57,7 @@ function defaultAuthPath(): string {
 }
 
 /** Plain JSON fallback compatible with pi's existing auth.json shape. */
-export class FileCredentialStore implements CredentialStore {
+export class FileCredentialStore implements DSCodeCredentialStore {
   readonly authPath: string;
 
   constructor(authPath = defaultAuthPath()) {
@@ -55,11 +68,12 @@ export class FileCredentialStore implements CredentialStore {
     return (await readCredentialData(this.authPath))[providerId];
   }
 
-  async list(): Promise<readonly CredentialInfo[]> {
+  async list(): Promise<readonly StoredCredentialInfo[]> {
     const data = await readCredentialData(this.authPath);
     return Object.entries(data).map(([providerId, credential]) => ({
       providerId,
       type: credential.type,
+      source: "file",
     }));
   }
 
@@ -79,17 +93,22 @@ export class FileCredentialStore implements CredentialStore {
   }
 
   async delete(providerId: string): Promise<void> {
-    await withDirectoryLock(`${this.authPath}.lock`, async () => {
+    await this.remove(providerId);
+  }
+
+  async remove(providerId: string): Promise<Removal | undefined> {
+    return withDirectoryLock(`${this.authPath}.lock`, async () => {
       const data = await readCredentialData(this.authPath);
       if (!(providerId in data)) return;
       delete data[providerId];
       await writePrivateJson(this.authPath, data);
+      return { source: "file" };
     });
   }
 }
 
 /** CredentialStore backed by Keychain, Credential Manager, or Secret Service. */
-export class KeyringCredentialStore implements CredentialStore {
+export class KeyringCredentialStore implements DSCodeCredentialStore {
   private readonly factory: DSCodeKeyringFactory;
   readonly metadataPath: string;
 
@@ -107,11 +126,12 @@ export class KeyringCredentialStore implements CredentialStore {
     return parseCredential(serialized, `system keyring entry for ${providerId}`);
   }
 
-  async list(): Promise<readonly CredentialInfo[]> {
+  async list(): Promise<readonly StoredCredentialInfo[]> {
     const metadata = await readMetadata(this.metadataPath);
     return Object.entries(metadata.providers).map(([providerId, entry]) => ({
       providerId,
       type: entry.type,
+      source: "keyring",
     }));
   }
 
@@ -130,12 +150,18 @@ export class KeyringCredentialStore implements CredentialStore {
   }
 
   async delete(providerId: string): Promise<void> {
-    await withDirectoryLock(this.lockPath(providerId), async () => {
-      this.factory.create(KEYRING_SERVICE, providerId).deletePassword();
+    await this.remove(providerId);
+  }
+
+  async remove(providerId: string): Promise<Removal | undefined> {
+    return withDirectoryLock(this.lockPath(providerId), async () => {
+      const removed = this.factory.create(KEYRING_SERVICE, providerId).deletePassword();
       const metadata = await readMetadata(this.metadataPath);
-      if (!(providerId in metadata.providers)) return;
-      delete metadata.providers[providerId];
-      await writePrivateJson(this.metadataPath, metadata);
+      if (providerId in metadata.providers) {
+        delete metadata.providers[providerId];
+        await writePrivateJson(this.metadataPath, metadata);
+      }
+      return removed ? { source: "keyring" } : undefined;
     });
   }
 
@@ -151,7 +177,7 @@ export class KeyringCredentialStore implements CredentialStore {
   }
 }
 
-class AutoCredentialStore implements CredentialStore {
+class AutoCredentialStore implements DSCodeCredentialStore {
   private readonly keyring: KeyringCredentialStore;
   private readonly file: FileCredentialStore;
 
@@ -160,37 +186,14 @@ class AutoCredentialStore implements CredentialStore {
     this.file = file;
   }
 
-  async migrateFileCredentials(): Promise<void> {
-    for (const { providerId } of await this.file.list()) {
-      const credential = await this.file.read(providerId);
-      if (!credential) continue;
-      try {
-        await this.keyring.modify(providerId, async () => credential);
-        await this.file.delete(providerId);
-      } catch {
-        // auto deliberately preserves the working file credential when the OS store is unavailable.
-        return;
-      }
-    }
-  }
-
   async read(providerId: string): Promise<Credential | undefined> {
-    try {
-      const keyringCredential = await this.keyring.read(providerId);
-      if (keyringCredential) return keyringCredential;
-    } catch {
-      // Fall through to the owner-only auth file.
-    }
-    return this.file.read(providerId);
+    return (await this.file.read(providerId)) ?? this.keyring.read(providerId);
   }
 
-  async list(): Promise<readonly CredentialInfo[]> {
-    const merged = new Map<string, CredentialInfo>();
-    for (const entry of await this.file.list()) merged.set(entry.providerId, entry);
-    try {
-      for (const entry of await this.keyring.list()) merged.set(entry.providerId, entry);
-    } catch {
-      // The fallback list is still authoritative when the OS service is unavailable.
+  async list(): Promise<readonly StoredCredentialInfo[]> {
+    const merged = new Map((await this.keyring.list()).map(entry => [entry.providerId, entry]));
+    for (const entry of await this.file.list()) {
+      merged.set(entry.providerId, merged.has(entry.providerId) ? { ...entry, alsoInKeyring: true } : entry);
     }
     return [...merged.values()];
   }
@@ -199,31 +202,30 @@ class AutoCredentialStore implements CredentialStore {
     providerId: string,
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
   ): Promise<Credential | undefined> {
-    const current = await this.read(providerId);
-    const next = await fn(current);
-    if (next === undefined) return current;
-    try {
-      const stored = await this.keyring.modify(providerId, async () => next);
-      await this.file.delete(providerId);
-      return stored;
-    } catch {
-      return this.file.modify(providerId, async () => next);
-    }
+    // Run the refresh callback under the owning store's lock, never twice.
+    const local = await this.file.modify(providerId, async current => current ? fn(current) : undefined);
+    return local ?? this.keyring.modify(providerId, fn);
   }
 
   async delete(providerId: string): Promise<void> {
+    await this.remove(providerId);
+  }
+
+  async remove(providerId: string): Promise<Removal | undefined> {
+    const removed = await this.file.remove(providerId);
+    if (!removed) return this.keyring.remove(providerId);
     try {
-      await this.keyring.delete(providerId);
+      if (await this.keyring.read(providerId)) return { ...removed, alsoInKeyring: true };
     } catch {
-      // Logout must still clear the fallback credential.
+      // Removal succeeded; only report a remaining credential we can confirm.
     }
-    await this.file.delete(providerId);
+    return removed;
   }
 }
 
 export async function createDSCodeCredentialStore(
   options: CreateCredentialStoreOptions = {},
-): Promise<CredentialStore> {
+): Promise<DSCodeCredentialStore> {
   const configured = getDSCodeStorageSettings();
   const mode = isStandalone ? "file" : options.mode ?? configured.credentialStore;
   const file = new FileCredentialStore(options.authPath ?? defaultAuthPath());
@@ -246,9 +248,7 @@ export async function createDSCodeCredentialStore(
     options.metadataPath ?? path.join(getDSCodeHome(), "credential-metadata.json"),
   );
   if (mode === "keyring") return keyring;
-  const automatic = new AutoCredentialStore(keyring, file);
-  await automatic.migrateFileCredentials();
-  return automatic;
+  return new AutoCredentialStore(keyring, file);
 }
 
 /**

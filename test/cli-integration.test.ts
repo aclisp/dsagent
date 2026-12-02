@@ -222,6 +222,27 @@ describe("DSCode Pi integration", () => {
     expect(authorizations).toEqual(["Bearer keyring-only-test-key"]);
   }, 15_000);
 
+  it("reports the active file credential and remaining sources after logout", async () => {
+    const args = ["--import", path.resolve("test/fixtures/keyring-preload.mjs"), path.resolve("src/cli.ts")];
+    const env = { PATH: process.env.PATH, HOME: root, DSCODE_HOME: root, DSCODE_ALLOW_HEADLESS_KEYRING: "1", DEEPSEEK_API_KEY: "env-secret" };
+    const file = path.join(root, "auth.json");
+    const saved = JSON.stringify({ deepseek: { type: "api_key", key: "local-secret" } });
+    await fs.writeFile(file, saved);
+    await fs.writeFile(path.join(root, "credential-metadata.json"), JSON.stringify({ version: 1, providers: { deepseek: { type: "api_key" } } }));
+    const status = await spawnCapture(process.execPath, [...args, "auth", "status"], env, root);
+    expect(status.exitCode, status.stderr).toBe(0);
+    expect(status.stdout).toContain("Credential store: auto");
+    expect(status.stdout).toContain("auth.json · also in keyring · DEEPSEEK_API_KEY");
+    expect(await fs.readFile(file, "utf8")).toBe(saved);
+    const logout = await spawnCapture(process.execPath, [...args, "logout", "deepseek"], env, root);
+    expect(logout.exitCode, logout.stderr).toBe(0);
+    expect(logout.stdout).toContain("from auth.json");
+    expect(logout.stdout).toContain("keyring credential is still available");
+    expect(logout.stdout).toContain("DEEPSEEK_API_KEY is still set");
+    expect(status.stdout + logout.stdout).not.toMatch(/local-secret|env-secret|keyring-only-test-key/);
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({});
+  });
+
   it.each([
     { toolArgs: [], noTools: false },
     { toolArgs: ["--tools", "read,exec_command,write_stdin,apply_patch"], noTools: false },

@@ -2,24 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { ensureDSCodeRuntimeDefaults } from "./runtime-defaults.ts";
 import { isStandalone } from "./distribution.ts";
-
-const LEGACY_AGENT_ENTRIES = [
-  "auth.json",
-  "settings.json",
-  "models.json",
-  "models-store.json",
-  "trust.json",
-  "skills",
-  "extensions",
-  "prompts",
-  "themes",
-  "bin",
-  "packages",
-  "npm",
-  "git",
-] as const;
 
 /** Apply the CLI home override before any profile reads or workspace changes. */
 export function applyDSCodeAgentDirArg(argv: string[]): string[] {
@@ -70,9 +53,10 @@ export async function initializeDSCodeHome(): Promise<string> {
   await fs.mkdir(home, { recursive: true, mode: 0o700 });
   await fs.chmod(home, 0o700).catch(() => undefined);
   if (!isStandalone && process.env.DSCODE_HOME === undefined) {
-    await migrateLegacyDSCodeHome(home);
+    for (const file of ["auth.json", "settings.json", "trust.json"]) {
+      await fs.chmod(path.join(home, file), 0o600).catch(() => undefined);
+    }
   }
-  await ensureDSCodeRuntimeDefaults(home);
   await fs.mkdir(sessions, { recursive: true, mode: 0o700 });
   await fs.chmod(sessions, 0o700).catch(() => undefined);
   await fs.mkdir(getDSCodeArchivedSessionsDir(), { recursive: true, mode: 0o700 });
@@ -156,36 +140,10 @@ export async function partitionExistingSessions(
   return partitioned;
 }
 
-/** Copy legacy ~/.dscode/agent contents upward without overwriting or deleting anything. */
-export async function migrateLegacyDSCodeHome(home = getDSCodeHome()): Promise<string[]> {
-  const legacy = path.join(home, "agent");
-  const migrated: string[] = [];
-  for (const entry of LEGACY_AGENT_ENTRIES) {
-    const source = path.join(legacy, entry);
-    const target = path.join(home, entry);
-    if (!(await exists(source)) || (await exists(target))) continue;
-    await fs.cp(source, target, { recursive: true, preserveTimestamps: true });
-    migrated.push(entry);
-  }
-  for (const file of ["auth.json", "settings.json", "trust.json"]) {
-    await fs.chmod(path.join(home, file), 0o600).catch(() => undefined);
-  }
-  return migrated;
-}
-
 function resolveHomePath(value: string): string {
   if (value === "~") return os.homedir();
   if (value.startsWith(`~${path.sep}`)) return path.join(os.homedir(), value.slice(2));
   return path.resolve(value);
-}
-
-async function exists(target: string): Promise<boolean> {
-  try {
-    await fs.access(target);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function sessionTimestamp(file: string, fallback: Date): Promise<Date> {

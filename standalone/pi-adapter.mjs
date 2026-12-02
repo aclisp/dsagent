@@ -107,7 +107,7 @@ export function piAdapter({ root, pi, tui, photon, assets, worker, codemodeWorke
         const original = source;
         if (file === path.join(root, "packages/core/dist/home.js")) {
           source = `import { installBundledTools } from ${JSON.stringify(path.join(standalone, "tools-manager.mjs"))};\n` + source;
-          source = replace(source, "await ensureDSCodeRuntimeDefaults(home);", "await ensureDSCodeRuntimeDefaults(home);\n    await installBundledTools(home);");
+          source = replace(source, "await partitionExistingSessions(sessions);", "await partitionExistingSessions(sessions);\n    await installBundledTools(home);");
         }
         if (file === photon) source = replace(source,
           "const path = require('path').join(__dirname, 'photon_rs_bg.wasm');",

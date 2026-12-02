@@ -101,9 +101,7 @@ export async function removeStoredProviderCredential(
   authPath?: string,
 ): Promise<boolean> {
   const store = await credentialStore(authPath);
-  if (!(await store.read(providerId))) return false;
-  await store.delete(providerId);
-  return true;
+  return Boolean(await store.remove(providerId));
 }
 
 export async function validateDeepSeekKey(
@@ -172,13 +170,14 @@ export async function runAuthCommand(
   options: { providerId: SupportedProviderId; baseUrl: string; modelId: string },
 ): Promise<void> {
   if (command === "logout") {
-    const removed = await removeStoredProviderCredential(options.providerId);
+    const removed = await (await createDSCodeCredentialStore()).remove(options.providerId);
     const providerName = providerDisplayName(options.providerId);
     process.stdout.write(
       removed
-        ? `${pc.green("✓")} Removed the stored ${providerName} credential.\n`
+        ? `${pc.green("✓")} Removed the ${providerName} credential from ${sourceName(removed.source)}.\n`
         : `No stored ${providerName} credential was found.\n`,
     );
+    if (removed?.alsoInKeyring) process.stdout.write(`The ${providerName} keyring credential is still available.\n`);
     const environmentKey = providerEnvironmentKey(options.providerId);
     if (environmentKey && process.env[environmentKey]?.trim()) {
       process.stdout.write(
@@ -189,12 +188,13 @@ export async function runAuthCommand(
   }
   if (command === "status") {
     const store = await createDSCodeCredentialStore();
-    const storedProviders = new Set((await store.list()).map((entry) => entry.providerId));
+    const storedProviders = new Map((await store.list()).map(entry => [entry.providerId, entry]));
     const providers = SUPPORTED_PROVIDER_IDS.map((providerId) => {
       const environmentKey = providerEnvironmentKey(providerId);
-      const stored = storedProviders.has(providerId);
+      const stored = storedProviders.get(providerId);
       const environment = Boolean(environmentKey && process.env[environmentKey]?.trim());
-      return `${providerId.padEnd(13)} ${stored || environment ? pc.green("configured") : pc.yellow("not configured")}${stored ? " · stored" : ""}${environment ? ` · ${environmentKey}` : ""}`;
+      const sources = [stored && sourceName(stored.source), stored?.alsoInKeyring && "also in keyring", environment && environmentKey].filter(Boolean);
+      return [providerId.padEnd(13) + " " + (sources.length ? pc.green("configured") : pc.yellow("not configured")), ...sources].join(" · ");
     });
     process.stdout.write(
       [
@@ -202,7 +202,7 @@ export async function runAuthCommand(
         ...providers,
         `DeepSeek API base URL: ${options.baseUrl}`,
         `Credential store: ${getDSCodeStorageSettings().credentialStore}`,
-        `Credential file fallback: ${getDSCodeAuthPath()}`,
+        `Credential file: ${getDSCodeAuthPath()}`,
         `DeepSeek config file: ${getDSCodeSettingsPath()}`,
       ].join("\n") + "\n",
     );
@@ -213,12 +213,21 @@ export async function runAuthCommand(
   }
   if (options.providerId === "deepseek") {
     await promptAndStoreKey(options.baseUrl, options.modelId);
-    return;
+  } else {
+    process.stdout.write(`${pc.bold(providerDisplayName(options.providerId))}\n`);
+    await authenticateProvider(options.providerId, terminalAuthInteraction());
   }
-  await loginWithProvider(options.providerId);
+  // An unavailable status index must not turn a completed login into a failure.
+  const saved = await createDSCodeCredentialStore().then(store => store.list())
+    .then(entries => entries.find(entry => entry.providerId === options.providerId)).catch(() => undefined);
+  process.stdout.write(`${pc.green("✓")} Signed in to ${providerDisplayName(options.providerId)}${saved ? ` · ${sourceName(saved.source)}` : ""}.\n`);
 }
 
-async function promptAndStoreKey(baseUrl: string, modelId: string): Promise<string> {
+function sourceName(source: "file" | "keyring"): string {
+  return source === "file" ? "auth.json" : "the system keyring";
+}
+
+async function promptAndStoreKey(baseUrl: string, modelId: string): Promise<void> {
   while (true) {
     const key = await readSecret("DeepSeek API key: ");
     if (!key.trim()) throw new Error("API key setup cancelled");
@@ -246,17 +255,8 @@ async function promptAndStoreKey(baseUrl: string, modelId: string): Promise<stri
     await saveDeepSeekKey(key);
     await saveDeepSeekBaseUrl(selectedBaseUrl);
     await saveDefaultModelSelection("deepseek", modelId);
-    process.stdout.write(`${pc.green("✓")} API key saved securely. Start coding with ${pc.bold("dscode")}.\n`);
-    return selectedBaseUrl;
+    return;
   }
-}
-
-async function loginWithProvider(providerId: Exclude<SupportedProviderId, "deepseek">): Promise<void> {
-  process.stdout.write(`${pc.bold(providerDisplayName(providerId))}\n`);
-  const result = await authenticateProvider(providerId, terminalAuthInteraction());
-  process.stdout.write(
-    `${pc.green("✓")} Signed in securely. ${result.providerId}/${result.modelId} is now the default.\n`,
-  );
 }
 
 /** Authenticate a non-DeepSeek provider using callbacks supplied by a terminal or graphical host. */

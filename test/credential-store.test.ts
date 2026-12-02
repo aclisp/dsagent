@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createDSCodeCredentialStore,
   type DSCodeKeyringFactory,
@@ -34,7 +34,7 @@ describe("DSCode credential storage", () => {
     );
   });
 
-  it("migrates file credentials to the keyring without leaving secrets in auth.json", async () => {
+  it("keeps file credentials in place, even when the keyring contains the same provider", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-credential-test-"));
     temporaryDirectories.push(root);
     process.env.DSCODE_HOME = root;
@@ -54,6 +54,9 @@ describe("DSCode credential storage", () => {
       { mode: 0o600 },
     );
     const keyring = new MemoryKeyring();
+    const shared = await createDSCodeCredentialStore({ mode: "keyring", metadataPath, keyringFactory: keyring });
+    await shared.modify("deepseek", async () => ({ type: "api_key", key: "shared" }));
+    const original = await fs.readFile(authPath, "utf8");
 
     const store = await createDSCodeCredentialStore({
       mode: "auto",
@@ -65,12 +68,58 @@ describe("DSCode credential storage", () => {
     await expect(store.read("deepseek")).resolves.toEqual({ type: "api_key", key: "sk-secret" });
     await expect(store.list()).resolves.toEqual(
       expect.arrayContaining([
-        { providerId: "deepseek", type: "api_key" },
-        { providerId: "openai-codex", type: "oauth" },
+        { providerId: "deepseek", type: "api_key", source: "file", alsoInKeyring: true },
+        { providerId: "openai-codex", type: "oauth", source: "file" },
       ]),
     );
-    expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toEqual({});
-    expect(await fs.readFile(metadataPath, "utf8")).not.toContain("sk-secret");
+    expect(await fs.readFile(authPath, "utf8")).toBe(original);
+    await store.modify("deepseek", async () => ({ type: "api_key", key: "updated" }));
+    expect(JSON.parse(await fs.readFile(authPath, "utf8")).deepseek.key).toBe("updated");
+    expect(await shared.read("deepseek")).toMatchObject({ key: "shared" });
+
+    await expect(store.remove("deepseek")).resolves.toEqual({ source: "file", alsoInKeyring: true });
+    await expect(store.read("deepseek")).resolves.toMatchObject({ key: "shared" });
+    expect(JSON.parse(await fs.readFile(authPath, "utf8"))).not.toHaveProperty("deepseek");
+    await store.delete("deepseek");
+    await expect(shared.read("deepseek")).resolves.toBeUndefined();
+  });
+
+  it.each(["file", "keyring"] as const)("refreshes an existing %s OAuth token in place under lock", async (source) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-credential-test-"));
+    temporaryDirectories.push(root);
+    process.env.DSCODE_HOME = root;
+    const keyringFactory = new MemoryKeyring();
+    const origin = await createDSCodeCredentialStore({ mode: source, keyringFactory });
+    const auto = await createDSCodeCredentialStore({ mode: "auto", keyringFactory });
+    await origin.modify("oauth", async () => ({ type: "oauth", access: "a", refresh: "r", expires: 1 }));
+    const refresh = () => auto.modify("oauth", async current => {
+      if (current?.type !== "oauth") throw new Error("Missing token");
+      return { ...current, refresh: current.refresh + "!" };
+    });
+    await Promise.all([refresh(), refresh()]);
+    expect(await origin.read("oauth")).toMatchObject({ refresh: "r!!" });
+    const other = await createDSCodeCredentialStore({ mode: source === "file" ? "keyring" : "file", keyringFactory });
+    expect(await other.read("oauth")).toBeUndefined();
+  });
+
+  it("uses keyring for a new login and never retries a failed keyring operation in the file", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-credential-test-"));
+    temporaryDirectories.push(root);
+    process.env.DSCODE_HOME = root;
+    const keyringFactory = new MemoryKeyring();
+    const auto = await createDSCodeCredentialStore({ mode: "auto", keyringFactory });
+    const login = vi.fn(async () => ({ type: "api_key" as const, key: "new" }));
+    await auto.modify("deepseek", login);
+    expect(await auto.list()).toEqual([{ providerId: "deepseek", type: "api_key", source: "keyring" }]);
+    const entry = keyringFactory.create("ai.aclisp.dscode", "deepseek");
+    vi.spyOn(keyringFactory, "create").mockReturnValue(entry);
+    vi.spyOn(entry, "setPassword").mockImplementation(() => { throw new Error("write denied"); });
+    await expect(auto.modify("deepseek", login)).rejects.toThrow("write denied");
+    vi.spyOn(entry, "getPassword").mockImplementation(() => { throw new Error("locked"); });
+    await expect(auto.read("deepseek")).rejects.toThrow("locked");
+    await expect(auto.modify("deepseek", login)).rejects.toThrow("locked");
+    expect(login).toHaveBeenCalledTimes(2);
+    await expect(fs.stat(path.join(root, "auth.json"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("serializes OAuth refreshes through the same keyring credential store", async () => {
