@@ -35,7 +35,7 @@ import {
 
 export type AgentSessionStorage =
   | { type: "memory" }
-  | { type: "persistent"; id?: string }
+  | { type: "persistent"; id?: string; initialName?: string }
   | { type: "resume"; id: string; position?: SessionPosition };
 
 export class PersistedSessionAlreadyExistsError extends Error {
@@ -319,11 +319,13 @@ async function createSessionManager(
       );
       if (existing) throw new PersistedSessionAlreadyExistsError(storage.id);
     }
-    return SessionManager.create(
+    const manager = SessionManager.create(
       cwd,
       sessionDir,
       storage.id !== undefined ? { id: storage.id } : undefined,
     );
+    if (storage.initialName) manager.appendSessionInfo(storage.initialName);
+    return manager;
   }
 
   if (storage.position) {

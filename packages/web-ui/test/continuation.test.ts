@@ -90,7 +90,7 @@ describe("Web continuation composition", () => {
       const skill = web!.session.resourceLoader.getSkills().skills.find(skill => skill.name === "scheduled-tasks")!;
       expect(skill.filePath).toMatch(/scheduled-tasks[/\\]SKILL\.md$/);
       expect(JSON.stringify(web!.session.messages)).toContain("selected conversation");
-      expect(control!.prepareTakeback("secret")?.sessionId).toBe(position.sessionId);
+      expect(control!.prepareTakeback("secret").position?.sessionId).toBe(position.sessionId);
       expect((await server.inject("/health")).statusCode).toBe(503);
       const deploymentGuide = await readFile(new URL("../../../deploy/default-skills/scheduled-tasks/SKILL.md", import.meta.url), "utf8");
       expect(await readFile(skill.filePath, "utf8")).toBe(deploymentGuide);
@@ -196,7 +196,7 @@ describe("Web continuation composition", () => {
       await turn("message from phone");
       expect(web!.session.thinkingLevel).toBe("low");
       expect(tui.session.thinkingLevel).toBe("high");
-      const taken = control!.prepareTakeback("secret");
+      const { position: taken } = control!.prepareTakeback("secret");
       expect(taken?.sessionId).toBe(id);
       expect(taken?.leafId).not.toBe(position.leafId);
       expect((await server.inject({ method: "POST", url: `/v1/sessions/${id}/turns`, payload: { message: "too late" } })).statusCode).toBe(503);
@@ -231,7 +231,63 @@ describe("Web continuation composition", () => {
       const reloaded = await server.inject({ method: "POST", url: "/v1/sessions", payload: { workspaceId: "secret", resumeSessionId: cleared } });
       expect(reloaded.statusCode).toBe(201);
       expect(reloaded.json().id).toBe(cleared);
-      expect(control!.prepareTakeback("secret")).toBeNull();
+      expect(control!.prepareTakeback("secret")).toEqual({ position: null });
+    } finally { await server.close(); await tui.dispose(); }
+  });
+
+  it.each([false, true])("keeps the continuation name through /clear, /reload and takeback (saved turn: %s)", async chatted => {
+    const { root, tui } = await setup();
+    const original = tui.session.sessionManager;
+    original.appendMessage({ role: "user", content: "old conversation", timestamp: 1 });
+    original.appendSessionInfo("Project Alpha");
+    const position = tui.handoff.getPosition()!;
+    let control!: HttpSessionControl;
+    const server = await createWebUiServer({
+      workspaces: { secret: root }, runtimeOptions: tui.handoff.getOptions(), continuationMode: true,
+      chatAgentName: "Project Alpha", newSessionName: "Project Alpha", maxUploadBytes: 1024,
+      onSessionControl: value => { control = value; },
+      createHost: async options => {
+        const host = await createAgentSessionHost(options);
+        host.session.agent.streamFunction = () => {
+          const stream = createAssistantMessageEventStream();
+          queueMicrotask(() => { stream.push({ type: "done", reason: "stop", message: assistant("new reply") }); stream.end(); });
+          return stream;
+        };
+        return host;
+      },
+    });
+    try {
+      await control.activate("secret", position);
+      expect((await server.inject({ method: "DELETE", url: `/v1/sessions/${position.sessionId}` })).statusCode).toBe(204);
+      const created = await server.inject({ method: "POST", url: "/v1/sessions", payload: { workspaceId: "secret" } });
+      expect(created.statusCode).toBe(201);
+      const id = created.json().id;
+      expect(id).not.toBe(position.sessionId);
+      expect((await server.inject(`/v1/sessions/${id}/messages`)).json().messages).toEqual([]);
+      if (chatted) {
+        const turn = await server.inject({ method: "POST", url: `/v1/sessions/${id}/turns`, payload: { message: "new conversation" } });
+        expect(turn.statusCode).toBe(202);
+        await vi.waitFor(async () => expect((await server.inject(`/v1/sessions/${id}`)).json().status).toBe("idle"));
+      }
+      expect((await server.inject({ method: "DELETE", url: `/v1/sessions/${id}` })).statusCode).toBe(204);
+      const reloaded = await server.inject({ method: "POST", url: "/v1/sessions", payload: { workspaceId: "secret", resumeSessionId: id } });
+      expect(reloaded.statusCode).toBe(201);
+      expect(reloaded.json().id).toBe(id);
+      const taken = control.prepareTakeback("secret");
+      if (chatted) {
+        expect(taken.position?.sessionId).toBe(id);
+        const receiving = SessionManager.create(root, tui.handoff.sessionDir);
+        loadSessionPosition(receiving, taken.position!);
+        expect(receiving.getSessionName()).toBe("Project Alpha");
+        const history = JSON.stringify(receiving.buildSessionContext().messages);
+        expect(history).toContain("new reply");
+        expect(history).not.toContain("old conversation");
+      } else {
+        expect(taken).toEqual({ position: null, sessionName: "Project Alpha" });
+      }
+      const savedOriginal = SessionManager.open(position.sessionFile, tui.handoff.sessionDir);
+      expect(savedOriginal.getSessionName()).toBe("Project Alpha");
+      expect(JSON.stringify(savedOriginal.buildSessionContext().messages)).toContain("old conversation");
     } finally { await server.close(); await tui.dispose(); }
   });
 

@@ -9,6 +9,11 @@ export interface SessionPosition {
   leafId: string | null;
 }
 
+/** A saved branch or an unflushed session whose name is only in memory. */
+export type SessionHandoff =
+  | { position: SessionPosition; sessionName?: never }
+  | { position: null; sessionName?: string };
+
 export interface DSCodeSessionRuntime {
   readonly sessionDir: string;
   assertIdle(): void;

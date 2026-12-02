@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { DSCodeRuntimeOptions, SessionPosition } from "@aclisp/dsagent-core";
+import type { DSCodeRuntimeOptions, SessionHandoff, SessionPosition } from "@aclisp/dsagent-core";
 import cors from "@fastify/cors";
 import Fastify, {
   type FastifyInstance,
@@ -40,7 +40,7 @@ export interface HttpAdapterHostFactoryOptions {
   scheduledTasks?: boolean;
   artifactCommand?: ArtifactCommand;
   session:
-    | { type: "persistent"; id: string }
+    | { type: "persistent"; id: string; initialName?: string }
     | { type: "resume"; id: string; position?: SessionPosition };
 }
 
@@ -70,6 +70,8 @@ export interface CreateHttpAdapterServerOptions {
   logger?: boolean | FastifyLoggerOptions;
   /** Prepare a continuation without accepting HTTP or producer submissions yet. */
   deferAdmission?: boolean;
+  /** Explicit TUI name to use for fresh sessions during a Web continuation. */
+  newSessionName?: string;
   /** Internal composition hook; not exposed as an HTTP configuration API. */
   onSessionControl?: (control: HttpSessionControl) => void;
 }
@@ -78,7 +80,7 @@ export interface HttpSessionControl {
   activate(workspaceId: string, position: SessionPosition | null): Promise<void>;
   openAdmission(): void;
   closeAdmission(): void;
-  prepareTakeback(workspaceId: string): SessionPosition | null;
+  prepareTakeback(workspaceId: string): SessionHandoff;
 }
 
 export interface HttpAdapter {
@@ -240,9 +242,9 @@ export function createHttpAdapter(
   const sessions = new Map<string, SessionController>();
   const disposingSessions = new Map<string, SessionController>();
   // A normal browser /reload is DELETE then POST(resumeSessionId). Retain its
-  // final position at that boundary so stale TUI writes cannot redirect reload.
+  // final handoff state at that boundary so stale TUI writes cannot redirect reload.
   // This is not a continuously updated crash-recovery record.
-  const reloadPositions = new Map<string, SessionPosition | null>();
+  const reloadHandoffs = new Map<string, SessionHandoff>();
   const activatingSessions = new Set<string>();
   const activatingWorkspaces = new Set<string>();
   const workspaceActivations = new Map<
@@ -256,6 +258,10 @@ export function createHttpAdapter(
 
   const getSession = (sessionId: string): SessionController | undefined =>
     sessions.get(sessionId);
+
+  const freshSession = (id: string, initialName: string | undefined): HttpAdapterHostFactoryOptions["session"] => ({
+    type: "persistent", id, ...(initialName ? { initialName } : {}),
+  });
 
   const getWorkspaceSession = (
     workspaceId: string,
@@ -393,7 +399,7 @@ export function createHttpAdapter(
         activatingSessions.add(sessionId);
         const session: HttpAdapterHostFactoryOptions["session"] = latest
           ? { type: "resume", id: sessionId }
-          : { type: "persistent", id: sessionId };
+          : freshSession(sessionId, options.newSessionName);
         return await createController(workspaceId, cwd, session);
       } finally {
         if (sessionId !== undefined) activatingSessions.delete(sessionId);
@@ -453,7 +459,7 @@ export function createHttpAdapter(
       if (!cwd) throw new Error(`Workspace not found: ${workspaceId}`);
       await activateSession(workspaceId, cwd, position
         ? { type: "resume", id: position.sessionId, position }
-        : { type: "persistent", id: randomUUID() });
+        : freshSession(randomUUID(), options.newSessionName));
     },
     prepareTakeback(workspaceId) {
       if (closing) throw new Error("HTTP adapter is closing");
@@ -461,9 +467,9 @@ export function createHttpAdapter(
         throw new Error("Finish the Web session change before running /tui.");
       }
       const controller = getWorkspaceSession(workspaceId);
-      const position = controller?.prepareTakeback() ?? null;
+      const handoff = controller?.prepareTakeback() ?? { position: null };
       closing = true;
-      return position;
+      return handoff;
     },
   });
 
@@ -554,12 +560,12 @@ export function createHttpAdapter(
       }
 
       try {
-        const retained = reloadPositions.get(sessionId);
-        const session: HttpAdapterHostFactoryOptions["session"] = resumed && retained !== null
-          ? { type: "resume", id: sessionId, ...(retained ? { position: retained } : {}) }
-          : { type: "persistent", id: sessionId };
+        const retained = resumed ? reloadHandoffs.get(sessionId) : undefined;
+        const session: HttpAdapterHostFactoryOptions["session"] = resumed && retained?.position !== null
+          ? { type: "resume", id: sessionId, ...(retained ? { position: retained.position } : {}) }
+          : freshSession(sessionId, retained ? retained.sessionName : options.newSessionName);
         const controller = await activateSession(workspaceId, cwd, session);
-        reloadPositions.clear();
+        reloadHandoffs.clear();
         return reply.code(201).send({
           ...controller.descriptor,
           resumed,
@@ -621,8 +627,8 @@ export function createHttpAdapter(
       try {
         await controller.dispose();
         if (options.runtimeOptions) {
-          reloadPositions.clear();
-          reloadPositions.set(controller.id, controller.getPosition());
+          reloadHandoffs.clear();
+          reloadHandoffs.set(controller.id, controller.getHandoff());
         }
         disposingSessions.delete(controller.id);
         return reply.code(204).send();
@@ -747,7 +753,7 @@ export function createHttpAdapter(
       ...disposingSessions.values(),
     ]);
     sessions.clear();
-    reloadPositions.clear();
+    reloadHandoffs.clear();
     disposingSessions.clear();
     terminalTurnListeners.clear();
     turnStartedListeners.clear();

@@ -34,7 +34,7 @@ async function setup(root?: string) {
   };
   const service: WebContinuationService = {
     url: "http://127.0.0.1:8899/chat/private-id", qr: "QR",
-    prepareTakeback: vi.fn(() => null), close: vi.fn(async () => {}),
+    prepareTakeback: vi.fn(() => ({ position: null })), close: vi.fn(async () => {}),
   };
   const start = vi.fn(async (_options: StartWebContinuationOptions) => service);
   const controller = new WebContinuationController(start);

@@ -421,6 +421,8 @@ while Web is running; run `/tui` before continuing in the TUI.
 
 If the conversation has a name (set with `/name`), `/web` uses it as the chat
 display name when it starts. Unnamed conversations use `Steve Code`.
+In this Web handoff, `/clear` starts a new conversation with the same explicit
+name, even if you run `/tui` before sending another message.
 
 Press Enter after `/web` to start with defaults, or type a space to see the
 options. Use Tab to select an option, then start typing its value to see matching

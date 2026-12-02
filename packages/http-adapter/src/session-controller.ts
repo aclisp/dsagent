@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DSCodeSessionRuntime, SessionPosition } from "@aclisp/dsagent-core";
+import type { DSCodeSessionRuntime, SessionHandoff } from "@aclisp/dsagent-core";
 import { findCompletedExecutions } from "@aclisp/dsagent-core/session-runtime";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { ServerResponse } from "node:http";
@@ -21,6 +21,7 @@ import type {
 export interface HttpAdapterServerHost {
   readonly session: {
     readonly messages: readonly AgentMessage[];
+    readonly sessionName?: string | undefined;
     readonly sessionManager?: Pick<SessionManager, "getBranch" | "getLeafId">;
   };
   readonly uiBroker: Pick<HttpUiBroker, "respond">;
@@ -226,16 +227,19 @@ export class SessionController {
     return toHttpSessionMessages(this.messages, this.host.session.sessionManager?.getBranch());
   }
 
-  prepareTakeback(): SessionPosition | null {
+  prepareTakeback(): SessionHandoff {
     if (this.activeTurn) throw new Error("Finish the Web turn or approval before running /tui.");
     if (!this.host.handoff) throw new Error("This host does not support session handoff.");
     this.host.handoff.assertIdle();
-    return this.getPosition();
+    return this.getHandoff();
   }
 
-  getPosition(): SessionPosition | null {
+  getHandoff(): SessionHandoff {
     if (!this.host.handoff) throw new Error("This host does not support session handoff.");
-    return this.host.handoff.getPosition();
+    const position = this.host.handoff.getPosition();
+    if (position) return { position };
+    const sessionName = this.host.session.sessionName;
+    return { position: null, ...(sessionName ? { sessionName } : {}) };
   }
 
   private closeEventStream(response: ServerResponse): void {

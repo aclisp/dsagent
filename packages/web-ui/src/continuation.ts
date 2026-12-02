@@ -27,6 +27,7 @@ export async function startWebContinuation(options: StartWebContinuationOptions)
     chatProviders: providers,
     onBackgroundServices: services => { background = services; },
     ...(options.onNotice ? { onBackgroundNotice: options.onNotice } : {}),
+    ...(options.sessionName ? { newSessionName: options.sessionName } : {}),
     chatAgentName: resolveChatAgentName(options.sessionName),
     maxUploadBytes,
     requireWorkspaceIdForSessionList: true,
