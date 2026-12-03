@@ -172,32 +172,40 @@ it("preserves multiline argument text and field order", () => {
     .toEqual([["cmd", args.cmd], ["timeout_ms", "120000"], ["options", JSON.stringify(args.options, null, 2)]]);
 });
 
-it("renders matching result text live and from history, but preserves structured results", () => {
+it("renders matching result text live and from history, even with structured content", () => {
   const content = [
     { type: "text", text: "<done>\n  literal \\n" },
     { type: "text", text: "status: completed\nexit_code: 0" },
   ];
+  const text = "<done>\n  literal \\n\nstatus: completed\nexit_code: 0";
   const live = harness();
   live.turn("running", "question");
-  live.tool("completed", "cmd", "exec_command", { result: { content, details: { output: content[0]!.text } } });
-  const structured = { content: [{ type: "text", text: "See output" }], structuredContent: { count: 3 } };
-  live.tool("completed", "structured", "example", { result: structured });
+  live.tool("completed", "id", "example", { result: { content, structuredContent: { count: 3 } } });
 
   const history = harness();
-  history.handlers.renderHistoryMessage({ role: "toolResult", toolCallId: "cmd", toolName: "exec_command", content }, null);
+  history.handlers.renderHistoryMessage({ role: "toolResult", toolCallId: "id", toolName: "example", content }, null);
 
-  const text = "<done>\n  literal \\n\nstatus: completed\nexit_code: 0";
-  for (const [row, expected] of [
-    [live.rows()[0]!, text],
-    [history.rows()[0]!, text],
-    [live.rows()[1]!, JSON.stringify(structured, null, 2)],
-  ] as const) {
-    const details = row.children[0]!;
+  for (const view of [live, history]) {
+    const details = view.rows()[0]!.children[0]!;
     details.toggle(true);
     expect(details.children[1]?.children.slice(-2).map((element) => element.textContent)).toEqual([
-      "结果", expected,
+      "结果", text,
     ]);
   }
+});
+
+const image = { type: "image", mimeType: "image/png", data: "AAAA" };
+it.each([
+  { name: "read", result: { content: [{ type: "text", text: "Read image file [image/png]" }, image], structuredContent: image }, expected: "Read image file [image/png]" },
+  { name: "example", result: { content: [image], structuredContent: image }, expected: "图片结果" },
+  { name: "example", result: { content: [{ type: "text", text: "" }], structuredContent: { count: 3 } }, expected: '{\n  "count": 3\n}' },
+])("displays $expected for $name", ({ name, result, expected }) => {
+  const { rows, turn, tool } = harness();
+  turn("running", "question");
+  tool("completed", "id", name, { result });
+  const details = rows()[0]!.children[0]!;
+  details.toggle(true);
+  expect(details.children[1]!.children.slice(1).map((element) => element.textContent)).toEqual(["结果", expected]);
 });
 
 it("uses the duration from the completed event rather than the last running counter", () => {

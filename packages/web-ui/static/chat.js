@@ -941,9 +941,12 @@ function appendToolArguments(element, args) {
 function toolResultDisplayValue(result) {
   // Live events carry a tool result envelope; history has just the content blocks.
   const blocks = Array.isArray(result) ? result : result?.content;
-  if (result?.structuredContent !== undefined || !Array.isArray(blocks) || blocks.length === 0
-    || !blocks.every((block) => block?.type === "text" && typeof block.text === "string")) return result;
-  return blocks.map((block) => block.text).join("\n");
+  if (Array.isArray(blocks)) {
+    const text = toolResultText(blocks);
+    if (text) return text;
+    if (blocks.some((block) => block?.type === "image")) return "图片结果";
+  }
+  return result?.structuredContent !== undefined ? result.structuredContent : result;
 }
 
 function renderToolDetails(step) {
