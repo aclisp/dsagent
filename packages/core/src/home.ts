@@ -73,9 +73,8 @@ export interface PartitionedSessionPath {
 }
 
 /**
- * Move a flat pi transcript into a date partition, then retain a flat hard-link.
- * Both names address the same inode, so the runtime remains fully compatible and
- * no transcript content is duplicated.
+ * Link a flat pi transcript into its date partition without moving the active
+ * path: Pi may append to that path at any point during partitioning.
  */
 export async function partitionSessionFile(file: string): Promise<PartitionedSessionPath> {
   const sessions = getDSCodeSessionsDir();
@@ -95,31 +94,18 @@ export async function partitionSessionFile(file: string): Promise<PartitionedSes
   await fs.mkdir(path.dirname(storagePath), { recursive: true, mode: 0o700 });
   await fs.chmod(path.dirname(storagePath), 0o700).catch(() => undefined);
 
-  const existing = await statOrUndefined(storagePath);
-  if (existing) {
-    if (sameFile(stat, existing)) {
-      await fs.chmod(runtimePath, 0o600).catch(() => undefined);
-      return { runtimePath, storagePath };
-    }
-    // Never overwrite a different transcript on a path collision.
-    return { runtimePath, storagePath: runtimePath };
-  }
-
   try {
-    await fs.rename(runtimePath, storagePath);
-    try {
-      await fs.link(storagePath, runtimePath);
-    } catch (error) {
-      await fs.rename(storagePath, runtimePath).catch(() => undefined);
-      throw error;
+    await fs.link(runtimePath, storagePath);
+  } catch (error) {
+    // An earlier partitioner may have published the same link. Never replace a
+    // different transcript, or copy the file when hard links aren't supported.
+    const existing = isNodeError(error) && error.code === "EEXIST" ? await statOrUndefined(storagePath) : undefined;
+    if (!existing || !sameFile(stat, existing)) {
+      return { runtimePath, storagePath: runtimePath };
     }
-    await fs.chmod(storagePath, 0o600).catch(() => undefined);
-    return { runtimePath, storagePath };
-  } catch {
-    // Hard links can be unavailable on unusual/network filesystems. Keeping the
-    // original flat file is safer than copying or breaking resume semantics.
-    return { runtimePath, storagePath: runtimePath };
   }
+  await fs.chmod(runtimePath, 0o600).catch(() => undefined);
+  return { runtimePath, storagePath };
 }
 
 export async function partitionExistingSessions(

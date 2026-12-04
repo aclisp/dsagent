@@ -1,12 +1,15 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getDSCodeHome,
   getDSCodeSessionsDir,
   initializeDSCodeHome,
+  partitionSessionFile,
 } from "../packages/core/src/home.ts";
+import { getSessionPosition, loadSessionPosition } from "../packages/core/src/session-handoff.ts";
 
 describe("DSCode home", () => {
   const temporaryDirectories: string[] = [];
@@ -78,6 +81,40 @@ describe("DSCode home", () => {
       await initializeDSCodeHome();
       expect(await fs.readFile(settingsPath, "utf8")).toBe(settings);
     }
+  });
+
+  it("can hand off an entry appended while publishing the date partition", async () => {
+    const root = await temporaryDirectory();
+    vi.stubEnv("DSCODE_SESSIONS_DIR", root);
+    const writer = SessionManager.create(root, root);
+    writer.appendMessage({ role: "user", content: "before handoff", timestamp: 1 });
+    const link = fs.link;
+    vi.spyOn(fs, "link").mockImplementationOnce((from, to) => {
+      writer.appendSessionInfo("Handoff & Review");
+      return link(from, to);
+    });
+
+    const paths = await partitionSessionFile(writer.getSessionFile()!);
+    const reader = SessionManager.create(root, root);
+    loadSessionPosition(reader, getSessionPosition(writer)!);
+    expect(reader.getSessionName()).toBe("Handoff & Review");
+    expect(paths.storagePath).not.toBe(paths.runtimePath);
+    expect(await partitionSessionFile(paths.runtimePath)).toEqual(paths);
+  });
+
+  it("leaves both transcripts intact on a partition path collision", async () => {
+    const root = await temporaryDirectory();
+    vi.stubEnv("DSCODE_SESSIONS_DIR", root);
+    const file = path.join(root, "session.jsonl");
+    const dir = path.join(root, "2026", "12", "04");
+    const header = '{"timestamp":"2026-12-04T00:00:00Z"}\n';
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(file, header);
+    const collision = path.join(dir, path.basename(file));
+    await fs.writeFile(collision, "other transcript\n");
+    expect(await partitionSessionFile(file)).toEqual({ runtimePath: file, storagePath: file });
+    expect(await fs.readFile(file, "utf8")).toBe(header);
+    expect(await fs.readFile(collision, "utf8")).toBe("other transcript\n");
   });
 
   async function temporaryDirectory(): Promise<string> {
