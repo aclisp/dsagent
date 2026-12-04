@@ -4,6 +4,7 @@ import {
   InteractiveMode,
 } from "@earendil-works/pi-coding-agent";
 import { Spacer, Text } from "@earendil-works/pi-tui";
+import { stopInteractiveResume } from "./terminal-resume.ts";
 
 const PATCH_MARKER = Symbol.for("dscode.runtime-branding");
 
@@ -28,7 +29,7 @@ interface RuntimeInteractiveMode {
 
 interface RuntimeInteractivePrototype {
   [PATCH_MARKER]?: boolean;
-  shutdown(this: RuntimeInteractiveMode, ...args: unknown[]): Promise<void>;
+  shutdown(this: RuntimeInteractiveMode, options?: { fromSignal?: boolean }): Promise<void>;
   updateTerminalTitle(this: RuntimeInteractiveMode): void;
   renderProjectTrustWarningIfNeeded(this: RuntimeInteractiveMode): void;
 }
@@ -40,6 +41,8 @@ export function installDSCodeRuntimeBranding(): void {
 
   const shutdown = prototype.shutdown;
   prototype.shutdown = async function (...args): Promise<void> {
+    // Both paths emit session_shutdown(reason: "quit"); only interactive quit should clear 7577.
+    stopInteractiveResume(this.sessionManager, args[0]?.fromSignal === true);
     const write = process.stdout.write;
     const sessionManager = this.sessionManager;
     const brandedWrite: typeof write = function (this: typeof process.stdout, chunk, ...writeArgs) {

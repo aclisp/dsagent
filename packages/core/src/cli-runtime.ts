@@ -14,6 +14,7 @@ import { parseRuntimeArgs, printDSCodeHelp } from "./runtime-options.ts";
 import { installDSCodeRuntimeBranding } from "./runtime-branding.ts";
 import { ensureDSCodeUiDefaults } from "./ui-defaults.ts";
 import { getDSCodeThemePaths } from "./themes.ts";
+import { createTerminalResume } from "./terminal-resume.ts";
 import { DSCODE_VERSION } from "./version.ts";
 import { WebContinuationController, type WebContinuationFactory } from "./web-continuation.ts";
 import {
@@ -29,9 +30,8 @@ export interface DSCodeCliOptions {
 
 /** Run one DSCode CLI, JSON, or RPC process using the shared runtime. */
 export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions = {}): Promise<void> {
-  // Pi's OSC 7577 report invokes pi, and cannot preserve DSCode-only restrictions.
-  // Consume the token before any startup code can pass it on to a child.
-  takeProgramResumeToken();
+  // Neither Pi nor any child should be able to register its command in our place.
+  const resumeToken = takeProgramResumeToken();
   const argv = applyDSCodeAgentDirArg(rawArgs);
   if (cliOptions.handleCommand && await cliOptions.handleCommand(argv)) return;
   const windowsSandboxCommand = parseWindowsSandboxLifecycleCommand(argv);
@@ -75,6 +75,7 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
   });
   installPiLoginSecretMask();
   installPiMarkdownCodeBlocks();
+  const terminalResume = createTerminalResume(resumeToken, parsed, agentDirectory);
   installDSCodeRuntimeBranding();
   installDSCodeExecutionFolding();
   await installDSCodeCredentialStore();
@@ -84,10 +85,12 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
   try {
     await main([...getDSCodeThemePaths().flatMap((themePath) => ["--theme", themePath]), ...parsed.piArgs], {
       extensionFactories: [...await createDSCodePiBuiltins(parsed.options), createDSCodeExtension(parsed.options, {
+        ...(terminalResume ? { terminalResume } : {}),
         ...(webContinuation ? { webContinuation } : {}),
       })],
     });
   } finally {
+    terminalResume?.stop(false);
     await webContinuation?.close();
   }
 }

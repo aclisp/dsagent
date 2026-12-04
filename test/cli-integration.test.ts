@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -119,7 +120,6 @@ describe("DSCode Pi integration", () => {
         child.stdin.write(`${JSON.stringify({ text: "/quit\r" })}\n`);
         await vi.waitFor(() => expect(child.exitCode).not.toBeNull(), { timeout: 5_000 });
         expect(await closed, output).toBe(0);
-        expect(output).not.toContain("\u001b]7577;");
         const screen = stripVTControlCharacters(output);
         expect(screen).not.toContain("Fork this session");
         const hint = /To resume this session:\s*(dscode [^\r\n]+)/.exec(screen)?.[1];
@@ -139,6 +139,144 @@ describe("DSCode Pi integration", () => {
     expect(reopened).toBe(hint);
   }, 20_000);
 
+  describe.skipIf(process.platform === "win32")("OSC 7577 program resume", () => {
+    const token = "fixture-resume-token";
+    const id = "0197f6e4-4cf9-7f44-a2d8-f8f7f49ee9d3";
+    const entry = path.resolve("dist/bundle/cli.js");
+    const terminals: ReturnType<typeof spawnTui>[] = [];
+    let base: string, cwd: string, profile: string, sessions: string, file: string;
+    beforeEach(async () => {
+      base = await fs.realpath(root);
+      cwd = path.join(base, "OSC workspace's $literal");
+      profile = path.join(base, "OSC profile");
+      sessions = path.join(profile, "sessions");
+      const timestamp = new Date().toISOString();
+      file = path.join(sessions, `${timestamp.replaceAll(":", "-")}_${id}.jsonl`);
+      await Promise.all([fs.mkdir(cwd), fs.mkdir(sessions, { recursive: true })]);
+      await fs.writeFile(file, JSON.stringify({ type: "session", version: 3, id, timestamp, cwd }) + "\n");
+      await fs.writeFile(path.join(profile, "config.json"), JSON.stringify({ cli_auth_credentials_store: "file" }));
+      await fs.writeFile(path.join(profile, "auth.json"), JSON.stringify({ deepseek: { type: "api_key", key: "test-only-key" } }));
+    });
+    afterEach(async () => {
+      for (const tui of terminals.splice(0)) {
+        tui.child.stdin.end();
+        await tui.closed;
+      }
+    });
+
+    async function open(args: string[], directory: string, env: NodeJS.ProcessEnv, key = token) {
+      const tui = spawnTui(process.execPath, [entry, ...args], directory, { ...env, TERM: "xterm-256color", OSC7577_TOKEN: key });
+      terminals.push(tui);
+      await waitForTui(tui.output);
+      const send = (text: string) => tui.child.stdin.write(JSON.stringify({ text: text + "\r" }) + "\n");
+      const reports = () => decodeOsc7577(tui.output(), key);
+      const last = async (kind: Osc7577Report["kind"]) => {
+        await vi.waitFor(() => expect(reports().at(-1)?.kind).toBe(kind), { timeout: 5000 });
+        return reports().at(-1)!;
+      };
+      return { ...tui, send, reports, last, async quit() {
+        send("/quit");
+        expect((await tui.closed).exitCode, tui.output()).toBe(0);
+      } };
+    }
+    function launch(sessionFlags = ["--session", id], extra: NodeJS.ProcessEnv = {}) {
+      return open(["-C", cwd, "--agent-dir", profile, "--tools", "read", "--no-mcp", "--no-approve", ...sessionFlags], base, {
+        HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin", PI_OFFLINE: "1",
+        DSCODE_PERMISSION: "ask", DSCODE_SANDBOX: "read-only", ...extra,
+      });
+    }
+
+    it("replays the signed argv after SIGHUP with a fresh environment; /quit clears it", async () => {
+      const first = await launch();
+      const command = expectResumeCommand(await first.last("resume"), { cwd, profile, sessions }, id);
+      process.kill(command.pid, "SIGHUP");
+      expect((await first.closed).exitCode, first.output()).toBe(0);
+      expect(first.reports().at(-1)?.kind).toBe("resume");
+
+      // Map the reported dscode executable to this build, not a global installation.
+      const home = path.join(root, "fresh home");
+      await fs.mkdir(home);
+      const second = await open(command.argv.slice(1), command.cwd!, { HOME: home, TMPDIR: root, PATH: "/usr/bin:/bin" }, "fresh-token");
+      const replay = expectResumeCommand(await second.last("resume"), { cwd, profile, sessions }, id);
+      expect(replay.argv).toEqual(command.argv);
+      second.send("/permissions");
+      await vi.waitFor(() => expect(stripVTControlCharacters(second.output())).toContain("network: blocked"));
+      expect(stripVTControlCharacters(second.output())).toContain("sandbox: read-only");
+      await second.quit();
+      expect(second.reports().at(-1)).toMatchObject({ kind: "clear", pid: replay.pid });
+    }, 20_000);
+
+    it("refreshes on permission change and clears on replacement by an empty session", async () => {
+      const tui = await launch(["--session", id], { DSCODE_PERMISSION: "auto" });
+      await tui.last("resume");
+      tui.send("/permissions ask");
+      await vi.waitFor(() => {
+        const report = tui.reports().at(-1);
+        expect(report?.kind === "resume" && report.argv[report.argv.indexOf("--permission") + 1]).toBe("ask");
+      });
+      tui.send("/new");
+      await tui.last("clear");
+      await tui.quit();
+      expect(tui.reports().at(-1)?.kind).toBe("clear");
+    }, 15_000);
+
+    it("uses the absolute path for an external transcript", async () => {
+      const external = path.join(base, "external.jsonl");
+      await fs.rename(file, external);
+      const tui = await launch(["--session", external]);
+      expectResumeCommand(await tui.last("resume"), { cwd, profile, sessions }, external);
+      await tui.quit();
+    });
+
+    it.each(["--no-tools", "--tools="])("preserves the distinction between a tool ban and an empty selection (%s)", async flag => {
+      const tui = await launch(["--session", id, flag]);
+      const report = await tui.last("resume");
+      expect(report.kind === "resume" && report.argv).toContain(flag);
+      await tui.quit();
+    });
+
+    it("registers the fork rather than its parent and re-reports it on SIGCONT", async () => {
+      const tui = await launch(["--fork", id, "--session-id", "fork-target"]);
+      const command = expectResumeCommand(await tui.last("resume"), { cwd, profile, sessions }, "fork-target");
+      expect(command.argv).not.toContain("--fork");
+      const count = tui.reports().length;
+      process.kill(command.pid, "SIGCONT");
+      await vi.waitFor(() => expect(tui.reports().length).toBeGreaterThan(count));
+      expect(tui.reports().at(-1)).toMatchObject({ kind: "resume", argv: command.argv });
+      await tui.quit();
+    });
+
+    it("registers after the first persisted response without replaying the prompt", async () => {
+      server = http.createServer((request, response) => {
+        request.resume();
+        respondOnce(response, { id: "msg_persist", type: "message", status: "completed", role: "assistant",
+          content: [{ type: "output_text", text: "local reply", annotations: [] }] });
+      });
+      const { port } = await listen(server);
+      await fs.writeFile(path.join(profile, "config.json"), JSON.stringify({
+        cli_auth_credentials_store: "file", deepseek: { baseUrl: `http://127.0.0.1:${port}` },
+      }));
+      const tui = await launch([]);
+      expect(tui.reports()).toEqual([]);
+      tui.send("private test prompt");
+      const report = await tui.last("resume");
+      expect(report.kind === "resume" && report.argv.join(" ")).not.toContain("private test prompt");
+      await tui.quit();
+      expect(tui.reports().at(-1)?.kind).toBe("clear");
+    }, 15_000);
+
+    it.each([
+      ["in-memory session", ["--no-session"], {}],
+      ["inline system prompt", ["--session", id, "--system-prompt", "private instructions"], {}],
+      ["custom sandbox image", ["--session", id], { DSCODE_SANDBOX_IMAGE: "fixture" }],
+      ["environment API key", ["--session", id], { DEEPSEEK_API_KEY: "test-only-key" }],
+    ] as const)("stays silent for %s", async (_reason, flags, env) => {
+      const tui = await launch([...flags], env);
+      await tui.quit();
+      expect(tui.output()).not.toContain("\u001b]7577;");
+    });
+  });
+
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("filters inherited but preserves configured model keys in Pi MCP CLI (%s)", async (entry) => {
     const probe = path.resolve("test/fixtures/mcp-credential-probe.mjs");
     const configuredKey = "explicit-server-key";
@@ -148,7 +286,7 @@ describe("DSCode Pi integration", () => {
     } }));
 
     const result = await spawnCapture(process.execPath, [path.resolve(entry), "mcp", "list", "--json"], {
-      PATH: process.env.PATH, HOME: root, DSCODE_HOME: root, PI_OFFLINE: "1", DEEPSEEK_API_KEY: "inherited-test-key",
+      PATH: process.env.PATH, HOME: root, DSCODE_HOME: root, PI_OFFLINE: "1", DEEPSEEK_API_KEY: "inherited-test-key", OSC7577_TOKEN: "must-not-reach-mcp",
     }, root);
     expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -504,6 +642,95 @@ describe("DSCode Pi integration", () => {
     expect(`${execution.stdout}\n${execution.stderr}`).toContain("invalid test key");
   }, 15_000);
 });
+
+type Osc7577Report =
+  | { kind: "resume"; argv: string[]; cwd?: string; pid: number; time: number }
+  | { kind: "clear"; pid: number; time: number };
+
+interface ResumeCommandFixture {
+  cwd: string;
+  profile: string;
+  sessions: string;
+}
+
+/** Assert that a report carries the command a terminal can replay for this workspace and session. */
+function expectResumeCommand(
+  report: Osc7577Report | undefined,
+  fixture: ResumeCommandFixture,
+  session: string,
+): Extract<Osc7577Report, { kind: "resume" }> {
+  expect(report?.kind).toBe("resume");
+  if (report?.kind !== "resume") throw new Error("Missing OSC 7577 resume command");
+  expect(report.argv[0]).toBe("dscode");
+  expect(report.cwd).toBe(fixture.cwd);
+  const value = (flag: string): string | undefined => {
+    const index = report.argv.indexOf(flag);
+    return index === -1 ? undefined : report.argv[index + 1];
+  };
+  expect(value("--agent-dir")).toBe(fixture.profile);
+  expect(path.isAbsolute(value("--agent-dir") ?? "")).toBe(true);
+  expect(value("--session-dir")).toBe(fixture.sessions);
+  expect(path.isAbsolute(value("--session-dir") ?? "")).toBe(true);
+  expect(value("--session")).toBe(session);
+  expect(value("--permission")).toBe("ask");
+  expect(value("--sandbox")).toBe("read-only");
+  expect(value("--tools")).toBe("read");
+  expect(report.argv).toContain("--no-mcp");
+  return report;
+}
+
+/** Decode OSC 7577 reports the way a terminal does: verify the token mac, pid and clock. */
+function decodeOsc7577(output: string, token: string): Osc7577Report[] {
+  const reports: Osc7577Report[] = [];
+  const pattern = /\u001b\]7577;([^\u001b]*):mac=([0-9a-f]{64})\u001b\\/g;
+  for (const match of output.matchAll(pattern)) {
+    const body = match[1]!;
+    const mac = match[2]!;
+    expect(createHash("sha256").update(`${body}:${token}`, "utf8").digest("hex")).toBe(mac);
+    const pid = Number(/(?:^|:)pid=(\d+)/.exec(body)?.[1]);
+    const time = Number(/(?:^|:)time=(\d+)/.exec(body)?.[1]);
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    expect(Number.isInteger(time)).toBe(true);
+    expect(Math.abs(time - Math.floor(Date.now() / 1000))).toBeLessThanOrEqual(120);
+    if (/(?:^|:)clear=1(?:$|:)/.test(body)) {
+      reports.push({ kind: "clear", pid, time });
+      continue;
+    }
+    const encodedArgv = /(?:^|:)argv=([^:]*)/.exec(body)?.[1];
+    expect(encodedArgv).toBeDefined();
+    const argv = (encodedArgv ?? "").split(",")
+      .map((value) => Buffer.from(value, "base64").toString("utf8"));
+    const encodedCwd = /(?:^|:)cwd=([^:]*)/.exec(body)?.[1];
+    reports.push({
+      kind: "resume",
+      argv,
+      ...(encodedCwd === undefined ? {} : { cwd: Buffer.from(encodedCwd, "base64").toString("utf8") }),
+      pid,
+      time,
+    });
+  }
+  return reports;
+}
+
+function spawnTui(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const terminal = ptyInvocation(command, args);
+  const child = spawn(terminal.command, terminal.args, { cwd, env });
+  let output = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+  child.on("error", (error) => { output += error.message; });
+  child.stdin.on("error", () => {});
+  const closed = new Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+    child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
+  });
+  return { child, output: () => output, closed };
+}
+
+async function waitForTui(output: () => string): Promise<void> {
+  await vi.waitFor(() => {
+    expect(stripVTControlCharacters(output())).toContain("DeepSeek Flash");
+  }, { timeout: 5_000 });
+}
 
 function sendEvent(response: http.ServerResponse, event: Record<string, unknown>): void {
   response.write(`data: ${JSON.stringify(event)}\n\n`);
