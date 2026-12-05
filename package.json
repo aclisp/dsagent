@@ -57,6 +57,7 @@
     "start:unbundled": "node dist/cli.js",
     "test": "vitest run --exclude standalone/test/tools-install.test.mjs && node --test standalone/test/tools-install.test.mjs",
     "package:check": "node scripts/package-smoke.mjs",
+    "check:pi-alignment": "node scripts/check-pi-alignment.mjs",
     "check:web-handoff": "node scripts/web-handoff-smoke.mjs",
     "typecheck:packages": "pnpm --recursive run typecheck",
     "typecheck:tests": "tsc -p tsconfig.test.json --noEmit",
