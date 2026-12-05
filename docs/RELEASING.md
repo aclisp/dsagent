@@ -14,7 +14,7 @@ Docker Hub. The npm packages remain private.
    pnpm check
    ```
 
-2. Land the version bump on `dev` via a PR, then open the release PR from `dev`
+2. Push the version bump to `dev`, then open the release PR from `dev`
    to `main`. Wait for CI to pass, then merge using the repository's
    [merge-commit ruleset](https://github.com/aclisp/dsagent/rules/28812631).
 3. After CI passes on the new `main` commit, the
