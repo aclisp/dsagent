@@ -86,6 +86,8 @@ to limit it to active runs or `"off"` to disable it in `settings.json`.
 | `auto` (default) | Routine work runs automatically; sensitive operations still require approval |
 | `full` | Skip approvals and allow host filesystem and network access |
 
+In `auto` mode, destructive-command detection is a heuristic, not a security boundary.
+
 The Node.js build defaults to `workspace-write` without command network access.
 **Standalone defaults to `danger-full-access` with host and network access, but still uses
 `auto` approvals by default.** Choose `--sandbox workspace-write` for isolation where a
@@ -96,7 +98,6 @@ and [Windows sandbox guide](WINDOWS_SANDBOX.md).
 `--network` enables command network access for the run without selecting `full`. In the TUI,
 you can also grant a command network or host access once or for the session. Use `-y` only in
 a trusted workspace: it trusts project resources, skips approvals, and disables the sandbox.
-For unusual shell approval behavior, see [dangerous command classification](dangerous-command-classification.md).
 
 ## Web handoff
 
