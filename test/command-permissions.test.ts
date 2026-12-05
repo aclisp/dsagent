@@ -164,6 +164,8 @@ describe("PowerShell command permissions", () => {
     const result = h.execute("echo data > output.txt");
     if (approved) await expect(result).resolves.toMatchObject({ details: { running: false, exitCode: 0 } });
     else await expect(result).rejects.toThrow("Destructive command denied by user");
+    expect(h.select).toHaveBeenCalledWith(expect.stringContaining("Allow unrestricted host access?"),
+      expect.any(Array), { blockedKind: "permission" });
     expect(await fs.readdir(workspace!)).toEqual(approved ? ["output.txt"] : []);
   });
 

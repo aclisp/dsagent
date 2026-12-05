@@ -36,6 +36,92 @@ describe("DSCode Pi integration", () => {
     await expect(fs.stat(path.join(root, ".dscode/mcp.json"))).rejects.toThrow();
   }, 15_000);
 
+  describe.skipIf(process.platform === "win32")("OSC 7501 program status", () => {
+    it.each([
+      { title: "Allow MCP tool?", tool: "mcp__fixture__echo", input: { text: "MCP approval fixture" } },
+      { title: "Run destructive command?", tool: "exec_command", input: { cmd: "rm -f unused-fixture.txt" } },
+      { title: "Allow network access?", tool: "exec_command", input: { cmd: "curl http://127.0.0.1:9" }, sandbox: "workspace-write" },
+      { title: "Allow exec_command?", tool: "exec_command", input: { cmd: "printf fixture" }, permission: "ask" },
+      { title: "Apply approval-fixture.txt?", tool: "apply_patch", permission: "ask", approve: true,
+        input: { input: "*** Begin Patch\n*** Add File: approval-fixture.txt\n+fixture\n*** End Patch" } },
+    ])("reports and clears $title", async ({ title, tool, input, sandbox, permission, approve }) => {
+      let toolIssued = false;
+      server = http.createServer((request, response) => {
+        request.resume();
+        if (!toolIssued) {
+          toolIssued = true;
+          respondOnce(response, { id: "fc_approval", call_id: "call_approval", type: "function_call", status: "completed",
+            name: tool, arguments: JSON.stringify(input) });
+        } else {
+          respondOnce(response, { id: "msg_approval", type: "message", status: "completed", role: "assistant", content: [
+            { type: "output_text", text: "Approval resolved", annotations: [], logprobs: [] },
+          ] });
+        }
+      });
+      const { port } = await listen(server);
+      const tui = spawnProgramStatusTui(root, ["--base-url", `http://127.0.0.1:${port}`,
+        "--permission", permission ?? "auto", "--sandbox", sandbox ?? "danger-full-access", "--no-approve"]);
+      try {
+        await waitForTui(tui.output);
+        tui.send("Use the fixture tool\r");
+        await tui.waitForDialog(title, "permission");
+        tui.send(approve ? "\r" : "\x1b");
+        await tui.waitForState("done");
+
+        if (approve) {
+          const file = path.join(root, "approval-fixture.txt");
+          expect((await fs.readFile(file, "utf8")).trim()).toBe("fixture");
+          tui.send("/diff history\r");
+          await tui.waitForDialog(/^Patch history — /, "question");
+          tui.send("\x1b");
+          await tui.waitForState("done");
+          tui.send("/undo\r");
+          await tui.waitForDialog(/^Undo .+\?$/, "permission");
+          tui.send("\x1b");
+          await tui.waitForState("done");
+          expect((await fs.readFile(file, "utf8")).trim()).toBe("fixture");
+        }
+      } finally {
+        tui.child.stdin.end();
+        await tui.closed;
+      }
+    }, 20_000);
+
+    it("reports project trust as a permission request before starting the TUI", async () => {
+      await fs.mkdir(path.join(root, ".pi"));
+      await fs.writeFile(path.join(root, ".pi", "settings.json"), "{}");
+      const tui = spawnProgramStatusTui(root, ["--no-mcp"]);
+      try {
+        await tui.waitForDialog("Trust this DSCode project?", "permission");
+        tui.send("\x1b");
+        await tui.waitForState("idle");
+      } finally {
+        tui.child.stdin.end();
+        await tui.closed;
+      }
+    }, 15_000);
+
+    it("reports full access as permission and provider and base URL prompts as questions", async () => {
+      const tui = spawnProgramStatusTui(root, ["--no-mcp", "--no-approve"]);
+      try {
+        await waitForTui(tui.output);
+        for (const [command, title, kind] of [
+          ["/permissions full", "Enable full access?", "permission"],
+          ["/login", "Select a model provider", "question"],
+          ["/base-url", "DeepSeek API base URL", "question"],
+        ] as const) {
+          tui.send(`${command}\r`);
+          await tui.waitForDialog(title, kind);
+          tui.send("\x1b");
+          await tui.waitForState("idle");
+        }
+      } finally {
+        tui.child.stdin.end();
+        await tui.closed;
+      }
+    }, 20_000);
+  });
+
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("selects the agent directory before reading DSCode settings and credentials (%s)", async (entry) => {
     const profile = path.join(root, "test profile");
     const inheritedHome = path.join(root, "inherited-home");
@@ -724,6 +810,28 @@ function spawnTui(command: string, args: string[], cwd: string, env: NodeJS.Proc
     child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
   });
   return { child, output: () => output, closed };
+}
+
+function spawnProgramStatusTui(root: string, args: string[]) {
+  const tui = spawnTui(process.execPath, [path.resolve("src/cli.ts"), "-C", root, "--no-session", ...args], root, {
+    ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root,
+    DSCODE_CREDENTIALS_STORE: "file", DEEPSEEK_API_KEY: "test-only-key",
+    PI_OFFLINE: "1", PI_PROGRAM_STATUS: "1", TERM: "xterm-256color",
+  });
+  const status = () => {
+    const body = [...tui.output().matchAll(/\x1b\]7501;([^\x1b]*)\x1b\\/g)].at(-1)?.[1];
+    if (!body) return undefined;
+    const { state, kind, msg } = Object.fromEntries(body.split(":").map((pair) => pair.split(/=(.*)/s, 2)));
+    return { state, kind, message: msg === undefined ? undefined : Buffer.from(msg, "base64").toString("utf8") };
+  };
+  return {
+    ...tui,
+    send: (text: string) => tui.child.stdin.write(JSON.stringify({ text }) + "\n"),
+    waitForState: (state: string) => vi.waitFor(() => expect(status()?.state).toBe(state), { timeout: 5_000 }),
+    waitForDialog: (title: string | RegExp, kind: "permission" | "question") => vi.waitFor(() => {
+      expect(status()).toMatchObject({ state: "blocked", kind, message: typeof title === "string" ? title : expect.stringMatching(title) });
+    }, { timeout: 5_000 }),
+  };
 }
 
 async function waitForTui(output: () => string): Promise<void> {

@@ -1203,6 +1203,7 @@ async function requestCommandAccess(
     choice = await ctx.ui.select(
       `${boundary === "network" ? "Allow network access?" : "Allow unrestricted host access?"}\n${oneLine(command, 100)}\nCurrent: ${sandbox}`,
       ["Allow once", "Allow this command for this session", "Deny"],
+      { blockedKind: "permission" },
     );
   } finally {
     ctx.ui.setWorkingVisible(true);

@@ -30,6 +30,7 @@ export function registerDSCodeProjectTrust(
         "Trusted projects may load local settings, instructions, skills, hooks, MCP servers, packages, and extensions.",
       ].join("\n"),
       options,
+      { blockedKind: "permission" },
     );
 
     if (choice === "Trust this project") return { trusted: "yes", remember: true };
