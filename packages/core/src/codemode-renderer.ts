@@ -54,14 +54,16 @@ export const compactCodemodeRenderer: ToolRendererResolver = (name, next) => {
       const running = calls.filter(call => call.status === "running").length;
       const failed = calls.find(call => call.status === "error" || call.status === "cancelled");
       const error = (context.isError && scriptError(result)) || (failed && oneLine(failed.error || failed.status, 80));
+      const progress = options.isPartial ? (running ? `${running} running` : "running") : !calls.length && !context.isError ? "completed" : undefined;
+      const dim = (part: string | undefined) => part ? theme.fg("dim", part) : undefined;
       const summary = [
-        callSummary(calls),
-        options.isPartial ? (running ? `${running} running` : "running") : !calls.length && !context.isError ? "completed" : undefined,
+        dim(callSummary(calls)),
+        dim(progress),
         error ? theme.fg("error", error) : context.isError ? theme.fg("error", "failed") : undefined,
-        context.durationMs !== undefined ? `${(context.durationMs / 1000).toFixed(1)}s` : undefined,
-        context.keyHint("app.tools.expand", "to expand"),
-      ].filter(Boolean).join(" · ");
-      return new Text(theme.fg("dim", `  └ ${summary}`), 0, 0);
+        dim(context.durationMs !== undefined ? `${(context.durationMs / 1000).toFixed(1)}s` : undefined),
+        dim(`${context.keyText("app.tools.expand")} to expand`),
+      ].filter(Boolean).join(theme.fg("dim", " · "));
+      return new Text(theme.fg("dim", "  └ ") + summary, 0, 0);
     },
   };
 };

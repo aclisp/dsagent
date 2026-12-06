@@ -84,15 +84,22 @@ describe("DSCode Pi built-ins", () => {
         isError: false, durationMs: 1100,
       });
       expect(lines()).toEqual(["• Run script", "  └ exec_command × 3 · 1.1s · ctrl+o to expand"]);
+      const dim = row.render(100).join("\n").match(/(\x1b\[[\d;]+m)exec_command × 3/)?.[1];
+      expect(dim).toBeDefined();
+      const expandHint = `${dim}ctrl+o to expand`;
+      expect(row.render(100).join("\n")).toContain(expandHint);
       row.setExpanded(true);
       expect(lines()[0]).toBe("• Run script");
       const expanded = lines().join("\n");
       for (const detail of ["text(14)", '✓ exec_command {"cmd":"pwd"}', "script output", "Took 1.1s"]) expect(expanded).toContain(detail);
       row.setExpanded(false);
+      const { theme } = host.session.extensionRunner.createContext().ui;
       row.updateResult({ content: [], details: { calls: [{ ...call, status: "error", error: "nested failure" }] }, isError: false });
-      expect(lines()[1]).toContain("nested failure");
+      expect(row.render(100).join("\n")).toContain(theme.fg("error", "nested failure"));
       row.updateResult({ content: [{ type: "text", text: "partial output\nScript error:\nTypeError: bad value\n    at main" }], isError: true });
       expect(lines()).toEqual(["• Run script", "  └ TypeError: bad value · ctrl+o to expand"]);
+      expect(row.render(100).join("\n")).toContain(theme.fg("error", "TypeError: bad value"));
+      expect(row.render(100).join("\n")).toContain(expandHint);
       row.updateResult({ content: [], isError: false });
       expect(lines()[1]).toContain("completed");
       row.updateArgs({ code: 42 });
