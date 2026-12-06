@@ -4,7 +4,7 @@ import path from "node:path";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-responses";
 import { DefaultResourceLoader, initTheme, ProjectTrustStore, SettingsManager, ToolExecutionComponent, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
+import { getKeybindings, KeybindingsManager, setKeybindings, stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDSCodeExtension } from "../packages/core/src/dscode-extension.ts";
 import { createDSCodePiBuiltins } from "../packages/core/src/pi-builtins.ts";
@@ -55,44 +55,49 @@ async function executeCode(host: Awaited<ReturnType<typeof createAgentSessionHos
 }
 
 describe("DSCode Pi built-ins", () => {
-  it("replaces only the ordinary codemode title and shell in the terminal", async () => {
+  it("summarizes codemode progress, results and errors until expanded", async () => {
     const { root } = await setup();
     const host = await createAgentSessionHost({ cwd: root, runtimeArgs: ["--no-mcp"] });
+    const previousKeys = getKeybindings();
     try {
       initTheme("dark");
+      setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl+o" } }));
       const native = host.session.getToolDefinition("codemode")!;
       const styled = host.session.extensionRunner.resolveToolRenderers("codemode", () => native)!;
       expect(styled.renderShell).toBe("self");
-      expect(styled.renderResult).toBe(native.renderResult);
 
       const tui = { requestRender() {} } as TUI;
       const code = Array.from({ length: 15 }, (_, i) => `text(${i});`).join("\n");
       const row = new ToolExecutionComponent("codemode", "call", { code }, {}, styled, tui, root);
-      const original = new ToolExecutionComponent("codemode", "call", { code }, {}, { ...native, renderShell: "self" }, tui, root);
-      for (const expanded of [false, true]) {
-        row.setExpanded(expanded);
-        original.setExpanded(expanded);
-        const [, title, ...script] = row.render(80);
-        expect(stripTerminalSequences(title!).trimEnd()).toBe("• Code");
-        expect(script).toEqual(original.render(80).slice(2));
-        expect(script.join("\n")).toContain(expanded ? "14" : "more lines");
-      }
+      const lines = () => row.render(100).map(line => stripTerminalSequences(line).trimEnd()).filter(Boolean);
+      expect(lines()).toEqual(["• Run script"]);
       row.markExecutionStarted();
-      const call = { id: "call/1", name: "read", args: "{}" };
+      const call = { id: "call/1", name: "exec_command", args: '{"cmd":"pwd"}' };
       row.updateResult({ content: [], details: { calls: [{ ...call, status: "running" }] }, isError: false }, true);
-      const progress = stripTerminalSequences(row.render(80).join("\n"));
+      expect(lines()[1]).toContain("exec_command · 1 running");
+      row.setExpanded(true);
+      expect(lines().join("\n")).toContain("Elapsed");
+      row.setExpanded(false);
       row.updateResult({
         content: [{ type: "text", text: "script output" }],
-        details: { calls: [{ ...call, status: "error", error: "nested failure" }] },
-        isError: true, durationMs: 5100,
+        details: { calls: [1, 2, 3].map(id => ({ ...call, id: `call/${id}`, status: "ok" })) },
+        isError: false, durationMs: 1100,
       });
-      expect(progress).toContain("… read");
-      expect(progress).toContain("Elapsed");
-      const final = stripTerminalSequences(row.render(80).join("\n"));
-      for (const detail of ["✗ read", "nested failure", "script output", "Took 5.1s"]) expect(final).toContain(detail);
+      expect(lines()).toEqual(["• Run script", "  └ exec_command × 3 · 1.1s · ctrl+o to expand"]);
+      row.setExpanded(true);
+      expect(lines()[0]).toBe("• Run script");
+      const expanded = lines().join("\n");
+      for (const detail of ["text(14)", '✓ exec_command {"cmd":"pwd"}', "script output", "Took 1.1s"]) expect(expanded).toContain(detail);
+      row.setExpanded(false);
+      row.updateResult({ content: [], details: { calls: [{ ...call, status: "error", error: "nested failure" }] }, isError: false });
+      expect(lines()[1]).toContain("nested failure");
+      row.updateResult({ content: [{ type: "text", text: "partial output\nScript error:\nTypeError: bad value\n    at main" }], isError: true });
+      expect(lines()).toEqual(["• Run script", "  └ TypeError: bad value · ctrl+o to expand"]);
+      row.updateResult({ content: [], isError: false });
+      expect(lines()[1]).toContain("completed");
       row.updateArgs({ code: 42 });
       expect(stripTerminalSequences(row.render(80).join("\n"))).toContain("codemode [invalid arg]");
-    } finally { await host.dispose(); }
+    } finally { setKeybindings(previousKeys); await host.dispose(); }
   });
 
   it.each([
