@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { parseArgs as parsePiArgs } from "@earendil-works/pi-coding-agent";
 import { z } from "zod";
 import {
   permissionSchema,
@@ -55,6 +56,7 @@ export interface DSCodeRuntimeOptions {
 export interface ParsedRuntimeArgs {
   options: DSCodeRuntimeOptions;
   piArgs: string[];
+  restoreSessionModel: boolean;
   help: boolean;
   version: boolean;
 }
@@ -70,6 +72,7 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
   let providerId = parseSupportedProviderId(
     process.env.DSCODE_PROVIDER ?? storedSelection?.providerId ?? "deepseek",
   );
+  let providerExplicit = process.env.DSCODE_PROVIDER !== undefined;
   let modelExplicit = process.env.DSCODE_MODEL !== undefined;
   let modelId =
     process.env.DSCODE_MODEL ??
@@ -107,6 +110,7 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
       cwd = path.resolve(takeValue());
     } else if (flag === "--provider") {
       providerId = parseSupportedProviderId(takeValue());
+      providerExplicit = true;
       if (!modelExplicit) modelId = undefined;
     } else if (flag === "--base-url") {
       baseUrl = takeValue();
@@ -167,18 +171,16 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
   ) {
     forwarded.unshift("--approve");
   }
-  if (
-    getDSCodeStorageSettings().historyPersistence === "none" &&
-    !["--no-session", "--session", "--resume", "--continue", "--fork"].some((flag) =>
-      hasFlag(forwarded, flag),
-    )
-  ) {
+  const pi = parsePiArgs(forwarded);
+  const opensSession = Boolean(pi.continue || pi.resume || pi.session || pi.fork || pi.sessionId);
+  if (getDSCodeStorageSettings().historyPersistence === "none" && !pi.noSession && !opensSession) {
     forwarded.unshift("--no-session");
   }
   modelId ??= defaultModelForProvider(providerId);
   const explicitEffort = effort === undefined ? undefined : effortSchema.parse(effort);
-  forwarded.unshift("--provider", providerId);
-  if (!hasFlag(forwarded, "--model")) forwarded.unshift("--model", modelId);
+  // Pi treats any --model as an override, including a product default supplied by its caller.
+  const restoreSessionModel = opensSession && !pi.noSession && !providerExplicit && !modelExplicit && pi.apiKey === undefined;
+  if (!restoreSessionModel) forwarded.unshift("--model", modelId, "--provider", providerId);
   if (explicitEffort !== undefined) forwarded.unshift("--thinking", explicitEffort);
   activeTools = noTools ? [] : [...new Set(activeTools ?? ["read", "exec_command", "write_stdin", "apply_patch", "codemode"])];
   if (noMcp) activeTools = activeTools.filter((tool) => !isMcpTool(tool));
@@ -203,6 +205,7 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
       ...(additionalSkillPaths.length ? { additionalSkillPaths } : {}),
     },
     piArgs: forwarded,
+    restoreSessionModel,
     help,
     version,
   };

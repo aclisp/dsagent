@@ -173,6 +173,19 @@ describe("parseRuntimeArgs", () => {
     expect(parsed.piArgs).not.toContain("--tools");
   });
 
+  it("only forwards an overriding model when a session launch explicitly selects one", () => {
+    delete process.env.DSCODE_PROVIDER;
+    delete process.env.DSCODE_MODEL;
+    for (const flags of [["--continue"], ["-c"], ["--resume"], ["-r"], ["--session", "id"], ["--fork", "id"], ["--session-id", "id"]]) {
+      const { piArgs } = parseRuntimeArgs(flags);
+      expect(piArgs).not.toContain("--model");
+      expect(piArgs).not.toContain("--provider");
+    }
+    expect(parseRuntimeArgs(["--continue", "--provider", "anthropic"]).piArgs).toContain("claude-opus-5-5");
+    process.env.DSCODE_MODEL = "custom-model";
+    expect(parseRuntimeArgs(["--continue"]).piArgs).toContain("custom-model");
+  });
+
   it("keeps an explicit tool selection in DSCode so late MCP tools can be registered", () => {
     const parsed = parseRuntimeArgs(["--tools", "read,mcp__fixture__echo", "inspect"]);
     expect(parsed.options.activeTools).toEqual(["read", "mcp__fixture__echo"]);

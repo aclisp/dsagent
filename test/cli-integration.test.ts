@@ -202,7 +202,7 @@ describe("DSCode Pi integration", () => {
       child.stdin.on("error", () => {});
       const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
       try {
-        await vi.waitFor(() => expect(stripVTControlCharacters(output)).toContain("DeepSeek Flash"), { timeout: 5_000 });
+        await waitForTui(() => output);
         child.stdin.write(`${JSON.stringify({ text: "/quit\r" })}\n`);
         await vi.waitFor(() => expect(child.exitCode).not.toBeNull(), { timeout: 5_000 });
         expect(await closed, output).toBe(0);
@@ -598,6 +598,47 @@ describe("DSCode Pi integration", () => {
     }
   }, 15_000);
 
+  it.each([
+    { flag: "--continue", defaults: {} },
+    { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },
+  ])("uses Flash without history, then restores the saved selection with $flag", async ({ flag, defaults }) => {
+    const selections: unknown[] = [];
+    server = http.createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const { model, reasoning } = JSON.parse(Buffer.concat(chunks).toString());
+      selections.push([model, reasoning?.effort]);
+      respondOnce(response, { id: "msg_continue", type: "message", status: "completed", role: "assistant",
+        content: [{ type: "output_text", text: "Done", annotations: [], logprobs: [] }] });
+    });
+    const { port } = await listen(server);
+    await fs.writeFile(path.join(root, "config.json"), JSON.stringify({ cli_auth_credentials_store: "file" }));
+    const settingsPath = path.join(root, "settings.json");
+    await fs.writeFile(settingsPath, JSON.stringify({ cacheWarming: "off", ...defaults }));
+    const otherWorkspace = path.join(root, "other-workspace");
+    await fs.mkdir(otherWorkspace);
+    for (const flags of [[flag], ["-c", "--model", "deepseek-v4-pro", "--effort", "low"],
+      ["--continue"], ["-c", "--effort", "high"], [flag, "-C", otherWorkspace]]) {
+      const result = await spawnCapture(process.execPath, ["src/cli.ts", "-C", root, "--base-url", `http://127.0.0.1:${port}`,
+        "--no-tools", "--no-mcp", "--no-extensions", "--no-approve", ...flags, "-p", "Check selection"], {
+        PATH: process.env.PATH, HOME: root, DSCODE_HOME: root, DEEPSEEK_API_KEY: "test-only-key", PI_OFFLINE: "1",
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      if (selections.length === 1) {
+        const { defaultProvider, defaultModel } = JSON.parse(await fs.readFile(settingsPath, "utf8"));
+        expect({ defaultProvider, defaultModel }).toEqual(defaults);
+      }
+      if (flags.includes("--model")) {
+        // The next process has no credentials for its profile default. Only the session's
+        // provider should need credentials when neither model nor provider is overridden.
+        await fs.writeFile(settingsPath, JSON.stringify({ cacheWarming: "off",
+          defaultProvider: "anthropic", defaultModel: "claude-opus-5-5", defaultThinkingLevel: "max" }));
+      }
+    }
+    expect(selections).toEqual([["deepseek-flash", "max"], ["deepseek-v4-pro", "low"],
+      ["deepseek-v4-pro", "low"], ["deepseek-v4-pro", "high"], ["deepseek-flash", "max"]]);
+  }, 15_000);
+
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("respects saved effort and explicit overrides through %s", async (entry) => {
     const payloads: Array<Record<string, any>> = [];
     server = http.createServer(async (request, response) => {
@@ -836,7 +877,7 @@ function spawnProgramStatusTui(root: string, args: string[]) {
 
 async function waitForTui(output: () => string): Promise<void> {
   await vi.waitFor(() => {
-    expect(stripVTControlCharacters(output())).toContain("DeepSeek Flash");
+    expect(stripVTControlCharacters(output())).toContain("DSCode v");
   }, { timeout: 5_000 });
 }
 
