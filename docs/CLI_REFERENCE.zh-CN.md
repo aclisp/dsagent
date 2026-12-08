@@ -13,9 +13,8 @@ dscode -C ./my-project
 
 在源码仓库里启动时，改用 `pnpm dev -C ./my-project`。
 
-进入终端界面（TUI）后，用 `/login` 选择供应商。DSCode 会保存供应商和模型；未保存或指定供应商时，
-默认使用 DeepSeek Flash 和 Responses 接口。用 `/model` 切换模型，或用 `--provider <id> --model <id>`
-覆盖本次启动的选择。
+进入终端界面（TUI）后，用 `/login` 选择供应商。新建会话时，如果没有显式指定模型，Pi 优先使用已保存且可用的默认模型；
+否则从可用模型中选择。用 `/model` 切换当前模型，或用 `--provider <id> --model <id>` 覆盖本次启动的选择。
 
 也可以在终端运行 `dscode login [provider]` 登录，用 `dscode auth status` 查看凭证来源而不显示密钥。
 DeepSeek 可通过 `DEEPSEEK_API_KEY` 提供密钥，无需保存。服务地址按以下顺序选取：`--base-url`、

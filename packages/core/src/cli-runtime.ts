@@ -31,16 +31,16 @@ export interface DSCodeCliOptions {
 
 /** Use Pi's workspace and branch selection rather than guessing from files in the shared sessions directory. */
 function applyEmptyContinueDefault(parsed: ParsedRuntimeArgs): void {
-  if (!parsed.restoreSessionModel) return;
+  if (parsed.modelPinned) return;
   const pi = parsePiArgs(parsed.piArgs);
-  if (!pi.continue || pi.session || pi.resume || pi.fork || pi.sessionId || pi.models || pi.listModels !== undefined) return;
+  if (!pi.continue || pi.noSession || pi.session || pi.resume || pi.fork || pi.sessionId || pi.models || pi.listModels !== undefined) return;
   const recent = SessionManager.continueRecent(process.cwd(), pi.sessionDir || getDSCodeSessionsDir());
   if (recent.buildSessionContext().messages.length > 0) return;
 
   parsed.options.providerId = "deepseek";
   parsed.options.modelId = defaultModelForProvider("deepseek");
   parsed.piArgs.unshift("--provider", parsed.options.providerId, "--model", parsed.options.modelId);
-  parsed.restoreSessionModel = false;
+  parsed.modelPinned = true;
 }
 
 /** Run one DSCode CLI, JSON, or RPC process using the shared runtime. */
@@ -85,8 +85,8 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
     return;
   }
   applyEmptyContinueDefault(parsed);
-  // When restoring, Pi checks the actual session provider, not the profile default.
-  if (!parsed.restoreSessionModel) {
+  // Otherwise Pi selects the model and checks the credentials for its actual provider.
+  if (parsed.modelPinned) {
     await ensureFirstRunAuth({ providerId: parsed.options.providerId, piArgs: parsed.piArgs });
   }
   installPiLoginSecretMask();

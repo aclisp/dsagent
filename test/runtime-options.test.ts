@@ -173,15 +173,16 @@ describe("parseRuntimeArgs", () => {
     expect(parsed.piArgs).not.toContain("--tools");
   });
 
-  it("only forwards an overriding model when a session launch explicitly selects one", () => {
+  it("leaves model selection to Pi unless the launch pins a provider or model", () => {
     delete process.env.DSCODE_PROVIDER;
     delete process.env.DSCODE_MODEL;
-    for (const flags of [["--continue"], ["-c"], ["--resume"], ["-r"], ["--session", "id"], ["--fork", "id"], ["--session-id", "id"]]) {
+    for (const flags of [[], ["--effort", "high"], ["--no-session"], ["--continue"], ["-c"], ["--resume"], ["-r"], ["--session", "id"], ["--fork", "id"], ["--session-id", "id"]]) {
       const { piArgs } = parseRuntimeArgs(flags);
       expect(piArgs).not.toContain("--model");
       expect(piArgs).not.toContain("--provider");
     }
     expect(parseRuntimeArgs(["--continue", "--provider", "anthropic"]).piArgs).toContain("claude-opus-5-5");
+    expect(parseRuntimeArgs(["--api-key", "test-key"]).piArgs).toContain("--model");
     process.env.DSCODE_MODEL = "custom-model";
     expect(parseRuntimeArgs(["--continue"]).piArgs).toContain("custom-model");
   });

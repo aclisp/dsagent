@@ -598,6 +598,38 @@ describe("DSCode Pi integration", () => {
     }
   }, 15_000);
 
+  it.skipIf(process.platform === "win32")("uses the profile model at startup without pinning it on /resume", async () => {
+    const cwd = await fs.realpath(root);
+    await fs.writeFile(path.join(root, "settings.json"), JSON.stringify({
+      defaultProvider: "deepseek", defaultModel: "deepseek-flash", cacheWarming: "off",
+    }));
+    const sessions = path.join(root, "sessions");
+    await fs.mkdir(sessions);
+    const timestamp = new Date().toISOString();
+    const entries = [{ type: "session", version: 3, id: "history", timestamp, cwd },
+      { type: "model_change", id: "01", parentId: null, timestamp, provider: "deepseek", modelId: "deepseek-v4-pro" },
+      { type: "thinking_level_change", id: "02", parentId: "01", timestamp, thinkingLevel: "low" },
+      { type: "message", id: "03", parentId: "02", timestamp, message: { role: "user", content: "previous conversation", timestamp: Date.now() } }];
+    await fs.writeFile(path.join(sessions, "history.jsonl"), entries.map(e => JSON.stringify(e)).join("\n") + "\n");
+    const tui = spawnTui(process.execPath, [path.resolve("src/cli.ts"), "--no-mcp", "--no-approve"], cwd, {
+      ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: "file",
+      DEEPSEEK_API_KEY: "test-only-key", PI_OFFLINE: "1", TERM: "xterm-256color",
+    });
+    const send = (text: string) => tui.child.stdin.write(JSON.stringify({ text }) + "\n");
+    const wait = (text: string) => vi.waitFor(() => expect(stripVTControlCharacters(tui.output())).toContain(text), { timeout: 5000 });
+    try {
+      await wait("DeepSeek Flash · max effort");
+      send("/resume\r");
+      await wait("› previous conversation");
+      send("\r");
+      await wait("Resumed session");
+      send("/status\r");
+      await wait("deepseek/deepseek-v4-pro · low");
+      send("/quit\r");
+      expect((await tui.closed).exitCode).toBe(0);
+    } finally { tui.child.stdin.end(); await tui.closed; }
+  }, 20_000);
+
   it.each([
     { flag: "--continue", defaults: {} },
     { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },

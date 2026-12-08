@@ -71,6 +71,7 @@ try {
   for (const variant of ["baseline", "deep"]) {
     const home = path.join(scratch, variant);
     await mkdir(home);
+    await writeFile(path.join(home, "settings.json"), JSON.stringify({ defaultProvider: "deepseek", defaultModel: "deepseek-flash" }));
     await writeFile(path.join(home, "mcp.json"), JSON.stringify({ mcpServers: { fixture: { exposure: "direct", command: process.execPath, args: [path.join(manifest.root, "test/fixtures/mcp-server.mjs")] } } }));
     const extension = path.join(home, "extension.ts");
     await writeFile(extension, `import { ModelRuntime, InteractiveMode } from "@earendil-works/pi-coding-agent";

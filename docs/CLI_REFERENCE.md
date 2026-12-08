@@ -15,10 +15,10 @@ dscode -C ./my-project
 
 From a source checkout, use `pnpm dev -C ./my-project` instead.
 
-In the terminal UI (TUI), run `/login` to choose a provider. The provider and model are saved
-for future runs; without a saved selection or an explicit provider, DSCode defaults to
-DeepSeek Flash with the Responses transport. Use `/model` to change the model, or override it
-for one run with `--provider <id> --model <id>`.
+In the terminal UI (TUI), run `/login` to choose a provider. When starting a new session without
+an explicit model selection, Pi uses the saved default model if available, or chooses from the
+available models. Use `/model` to change the current model, or override the startup choice with
+`--provider <id> --model <id>`.
 
 Use `dscode login [provider]` outside the TUI and `dscode auth status` to see which credential
 sources are available without revealing secrets. For DeepSeek, `DEEPSEEK_API_KEY` can supply

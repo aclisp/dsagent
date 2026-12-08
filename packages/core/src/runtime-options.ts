@@ -56,7 +56,7 @@ export interface DSCodeRuntimeOptions {
 export interface ParsedRuntimeArgs {
   options: DSCodeRuntimeOptions;
   piArgs: string[];
-  restoreSessionModel: boolean;
+  modelPinned: boolean;
   help: boolean;
   version: boolean;
 }
@@ -178,9 +178,10 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
   }
   modelId ??= defaultModelForProvider(providerId);
   const explicitEffort = effort === undefined ? undefined : effortSchema.parse(effort);
-  // Pi treats any --model as an override, including a product default supplied by its caller.
-  const restoreSessionModel = opensSession && !pi.noSession && !providerExplicit && !modelExplicit && pi.apiKey === undefined;
-  if (!restoreSessionModel) forwarded.unshift("--model", modelId, "--provider", providerId);
+  // Pi reuses CLI overrides on /resume. Leave profile defaults in settings;
+  // only pin a selection when requested or needed to bind an inline API key.
+  const modelPinned = providerExplicit || modelExplicit || pi.apiKey !== undefined;
+  if (modelPinned) forwarded.unshift("--model", modelId, "--provider", providerId);
   if (explicitEffort !== undefined) forwarded.unshift("--thinking", explicitEffort);
   activeTools = noTools ? [] : [...new Set(activeTools ?? ["read", "exec_command", "write_stdin", "apply_patch", "codemode"])];
   if (noMcp) activeTools = activeTools.filter((tool) => !isMcpTool(tool));
@@ -205,7 +206,7 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
       ...(additionalSkillPaths.length ? { additionalSkillPaths } : {}),
     },
     piArgs: forwarded,
-    restoreSessionModel,
+    modelPinned,
     help,
     version,
   };
