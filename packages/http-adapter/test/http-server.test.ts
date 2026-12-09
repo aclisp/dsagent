@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PersistedSessionNotFoundError } from "../src/agent-session-host.ts";
 import {
   createHttpAdapter,
+  type HttpSessionControl,
   type HttpAdapterHostFactoryOptions,
   type PersistedSessionLister,
 } from "../src/http-server.ts";
@@ -250,6 +251,37 @@ function turnUrl(sessionId: string): string {
 }
 
 describe("createHttpAdapter", () => {
+  it("reversibly suspends browser and producer admission for takeback", async () => {
+    let control!: HttpSessionControl;
+    const active = deferred();
+    const host = { ...createFakeHost({ prompt: () => active.promise }), handoff: {
+      assertIdle: () => {}, getPosition: () => null,
+    } };
+    const { server, sessionPort } = createHttpAdapter({
+      workspaces: WORKSPACES, createHost: async () => host,
+      onSessionControl: value => { control = value; },
+      listPersistedSessions: async () => [],
+    });
+    servers.push(server);
+    const { sessionId } = await sessionPort.activate("main");
+    try {
+      const submitted = await sessionPort.submitTurn("main", "active");
+      expect(submitted.status).toBe("accepted");
+      expect(() => control.suspendForTakeback("main")).toThrow("Finish the Web turn");
+      expect((await server.inject("/health")).statusCode).toBe(200);
+    } finally { active.resolve(); }
+    await vi.waitFor(() => expect(control.suspendForTakeback("main")).toEqual({ position: null }));
+    expect((await server.inject("/health")).statusCode).toBe(503);
+    const browser = () => server.inject({ method: "POST", url: turnUrl(sessionId), payload: { message: "browser" } });
+    expect((await browser()).statusCode).toBe(503);
+    await expect(sessionPort.activate("other")).rejects.toThrow("not accepting");
+    await expect(sessionPort.submitTurn("main", "producer")).rejects.toThrow("not accepting");
+    control.openAdmission();
+    expect((await browser()).statusCode).toBe(202);
+    await vi.waitFor(async () => {
+      expect((await sessionPort.submitTurn("main", "producer")).status).toBe("accepted");
+    });
+  });
   it.each([
     [["*"], "wildcard"],
     [["https://app.example.com/"], "exact HTTP(S) origin"],

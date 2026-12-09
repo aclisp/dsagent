@@ -6,7 +6,7 @@ import {
   type CreateHttpAdapterServerOptions,
 } from "@aclisp/dsagent-http-adapter";
 import type { ChatProvider } from "@aclisp/dsagent-chat-client";
-import type { SessionPosition } from "@aclisp/dsagent-core/session-runtime";
+import type { SessionPosition, WorkspaceScheduler } from "@aclisp/dsagent-core/session-runtime";
 import type { FastifyInstance } from "fastify";
 import { ArtifactPublications } from "./artifact-publications.ts";
 import { renderWebUiPage } from "./chat-page.ts";
@@ -31,6 +31,7 @@ export interface CreateWebUiServerOptions
   continuationMode?: boolean;
   deferBackgroundServices?: boolean;
   strictBackgroundStartup?: boolean;
+  sharedScheduler?: WorkspaceScheduler | null;
   coordinationDirectory?: string;
   onBackgroundServices?: (services: WebBackgroundServices) => void;
   onBackgroundNotice?: (message: string) => void;
@@ -46,7 +47,7 @@ export async function createWebUiServer(
     timezone,
     chatProviders,
     onChatProviderStarted,
-    continuationMode, deferBackgroundServices, strictBackgroundStartup,
+    continuationMode, deferBackgroundServices, strictBackgroundStartup, sharedScheduler,
     coordinationDirectory, onBackgroundServices, onBackgroundNotice,
     initialPosition,
     ...httpAdapterOptions
@@ -64,7 +65,7 @@ export async function createWebUiServer(
   const { server, sessionPort } = createHttpAdapter({
     ...httpAdapterOptions,
     artifactCommand: (args, context, signal) => artifacts.command(args, context, signal),
-    scheduledTaskWorkspaces: continuationMode ? [] : [firstWorkspaceId],
+    scheduledTaskWorkspaces: continuationMode || sharedScheduler === null ? [] : [firstWorkspaceId],
     onSessionControl: control => { sessionControl = control; httpAdapterOptions.onSessionControl?.(control); },
   });
   await server.register(multipart);
@@ -152,6 +153,7 @@ export async function createWebUiServer(
     background = await prepareBackgroundServices({
       workspaceId: firstWorkspaceId, workspacePath: firstWorkspacePath, sessionPort,
       providers, timezone: schedulerTimezone, strict: strictBackgroundStartup ?? false,
+      ...(sharedScheduler !== undefined ? { sharedScheduler } : {}),
       logger: server.log,
       ...(coordinationDirectory ? { coordinationDirectory } : {}),
       ...(onChatProviderStarted ? { onProviderStarted: onChatProviderStarted } : {}),

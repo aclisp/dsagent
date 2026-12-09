@@ -4,61 +4,59 @@
 
 ## 产品定位
 
-Claude Code 和 Codex 是覆盖面更广、成熟度更高的 coding-agent 产品。DSCode 是规模更小、取舍更
-明确，默认围绕 DeepSeek V4 Flash 构建、同时可选 OpenAI API 和 Codex 套餐模型的 runtime。
+DSCode 是基于 Pi 的开源 Agent 运行时，默认使用 DeepSeek Flash（`deepseek-flash`），也可切换到其他供应商。
+它面向本地仓库和自托管部署，用户可自行检查和修改工具、权限及运行逻辑。
 
-DSCode 的价值并不是“竞品没有 agent、worktree、sandbox 或扩展”——这些能力它们都有。真正的
-区别是设计中心：
-
-> DSCode 保留围绕 DeepSeek 优化的本地 runtime，同时允许需要视觉能力的任务切换到
-> OpenAI/Codex 模型。
+Claude Code 和 Codex 也支持并行 Agent、worktree、沙箱和扩展。区别在于各自的默认模型、运行入口和部署方式，
+而不是这些功能是否存在。
 
 ## 当前对比
 
 | 维度 | DSCode | Claude Code | Codex |
 | --- | --- | --- | --- |
-| 设计中心 | 本地仓库、DeepSeek 默认与 provider 选择 | 面向 Claude 的通用 coding 工作流 | 覆盖 CLI、IDE、桌面和云端的 OpenAI coding 工作流 |
-| DeepSeek 接入 | 专用 Responses adapter、无状态回放、effort 映射、payload 清理、schema patch tool | DeepSeek 提供 Anthropic 兼容接口，并公开了 Claude Code 集成方式 | 通用 runtime；DSCode 不对第三方 provider 下的功能对齐做未经验证的断言 |
-| 模型接入与图片 | DeepSeek API key、OpenAI API key 或符合条件的 ChatGPT 套餐；支持视觉的模型可接收图片 | Claude 账号/API 接入与多模态能力 | ChatGPT 套餐或 OpenAI API 接入与多模态能力 |
-| Context 与成本 | 1M context；`/status` 展示 DeepSeek 缓存命中、token、reasoning 和预估费用 | 产品自己的 context 与用量统计 | 产品自己的 context 与用量统计 |
-| 并行工作 | 进程工具启动后台 CLI 子进程；显式协调 worktree | subagent、后台 agent、agent team 和 worktree 隔离 | subagent，以及部分产品界面的 worktree |
-| 安全 | 默认工作区 sandbox、命令禁网、按命令批准网络/宿主机访问、持久 patch checkpoint | 可配置的权限与 sandbox，支持文件系统和网络控制 | OS sandbox、审批，以及本地命令默认禁网 |
-| Runtime 所有权 | MIT runtime，DeepSeek adapter 集中且可修改 | 完整产品 runtime 非开源；sandbox runtime 单独开源 | 开源 CLI，以及更广泛的 OpenAI 产品界面 |
+| 设计重点 | 本地仓库、自托管、默认 DeepSeek，可切换供应商 | 面向 Claude 的通用编程工作流 | 面向 OpenAI 模型的通用编程工作流 |
+| DeepSeek 接入 | 默认走 Responses；适配请求和思考力度，由本地会话回放上下文 | DeepSeek 提供 [Anthropic 兼容接口和接入指南](https://api-docs.deepseek.com/guides/anthropic_api) | DeepSeek 提供 [Responses 兼容接口和接入指南](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/) |
+| 模型接入与图片 | 支持多个供应商；`openai` 支持 ChatGPT 账号或 API key；DeepSeek Flash 支持图片，V4 Pro 仅支持文本 | Claude 账号或 API，图片支持取决于模型 | ChatGPT 套餐或 API key，图片支持取决于模型和使用入口 |
+| 上下文与成本 | 当前内置的 DeepSeek 模型为 1M 上下文；`/status` 显示上下文、缓存命中、token、思考力度和估算费用 | 上下文和用量由所选模型及产品入口决定 | 上下文和用量由所选模型及产品入口决定 |
+| 并行工作 | 后台 CLI 子进程；需要隔离时显式安排 worktree | 子 Agent、后台会话、Agent Teams 和 worktree 等 | 子 Agent，以及支持该功能的入口中的 worktree |
+| 安全 | 默认 `auto` 审批；Node.js CLI 默认 `workspace-write`、命令禁网；独立版默认 `danger-full-access`，可访问宿主机和网络 | 可配置审批、文件系统沙箱和网络规则 | 本地 CLI/IDE 默认工作区沙箱、命令禁网；云端使用独立配置 |
+| 运行时可修改性 | MIT 开源运行时，可修改 DeepSeek adapter | Claude Code 产品运行时不开源；沙箱运行时单独开源 | 开源 CLI，以及其他 OpenAI 产品入口 |
 | 扩展 | `AGENTS.md`、`CLAUDE.md`、Skills、hooks、MCP、JSONL、RPC | 项目指令、skills、hooks、MCP、plugins | `AGENTS.md`、skills、hooks、MCP、plugins、SDK、app server |
-| 产品成熟度 | 早期项目；VS Code 为本地薄集成 | 成熟的 CLI、IDE、桌面、多模态和团队工作流 | 成熟的 CLI、IDE、桌面、云端、多模态和自动化工作流 |
+| 运行与部署入口 | CLI、本地 VS Code 集成、自托管 Web/REST + SSE、企业微信/微信和定时任务 | CLI、IDE、桌面和浏览器 | CLI、IDE、桌面、Web 和托管云 |
+
+能接入某个供应商，不代表不同客户端或模型组合的功能完全一致。
 
 ## DSCode 的差异化
 
-### 1. DeepSeek 专用 Responses runtime
+### 1. 针对 DeepSeek 的 Responses 适配
 
-`packages/core/src/deepseek.ts` 删除不支持的 OpenAI payload 字段，并保留支持的 reasoning 和
-sampling 参数。Pi 负责工具序列化，在 DeepSeek 下使用普通 function tool。本地树形 JSONL
-会话负责回放无状态的消息、reasoning item 和工具结果。
+DSCode 在 Pi 的 Responses 实现上调整 DeepSeek 请求，并从本地 JSONL 会话回放模型所需的上下文。
+调用官方 DeepSeek Flash 的 Responses 接口时，可以通过 Files API 复用图片的 `file_id`，避免每次重传图片。
+这些是 DSCode 的适配方式，并不意味着只有 DSCode 能接入 DeepSeek。
 
 ### 2. 缓存与成本透明
 
-DeepSeek 的硬盘前缀缓存会降低重复前缀的成本，并返回 cache-hit token。DSCode 直接建模
-cache-read 价格，通过 `/status` 展示当前缓存、token、reasoning 和费用。Provider 价格会变化，
-因此这里不再硬编码具体折扣，统一以 [DeepSeek 官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)为准。
+`/status` 区分缓存命中和未缓存的输入。费用基于模型元数据中的固定费率估算，不反映实时价格或分时计费；
+实际费率以 [DeepSeek 官方价格页](https://api-docs.deepseek.com/quick_start/pricing/)为准。
 
-### 3. 简单的独立调查
+### 3. 后台 CLI 子进程
 
 父 agent 通过 `exec_command` 启动普通 DSCode 子进程，通过 `write_stdin` 获取结果。
-子进程独立选择模型、思考级别和权限，可以修改、测试和运行普通命令。
-受管理的子 agent 深度上限为 1，与原来的 `delegate` 一致，子 agent 不能再启动 DSCode 子 agent。
-Print 模式适合临时任务，RPC 模式支持后续交互和显式审批响应。
-父 agent 显式选择 worktree 隔离；不提供内置角色或 agent 任务队列。
+子进程可以编辑和测试，使用自己的模型、思考力度及权限；启动仍走父会话的审批流程。
+托管子进程只支持一层，默认共用工作区。需要隔离时显式选择 worktree；需要后续交互或审批时使用 RPC。
+详见 [CLI 参考](CLI_REFERENCE.zh-CN.md#后台-cli-子进程)。
 
 ### 4. 本地、可检查的控制
 
-DSCode 将会话保存在本地，命令使用 OS 强制 sandbox，默认禁止命令联网，从命令子进程环境中删除
-模型 provider API key，并在每次成功 patch 后创建持久 checkpoint。带冲突保护的 `/undo` 不会覆盖
-checkpoint 之后被再次修改的文件。
+默认保存本地会话，普通命令的环境不含模型供应商 API key。`apply_patch` 为成功的补丁持久化 checkpoint，
+`/undo` 默认不会覆盖 checkpoint 后又被修改的文件。审批与沙箱是两层独立控制；发行版默认值和配置见
+[CLI 参考](CLI_REFERENCE.zh-CN.md#配置与权限)。
 
-### 5. 小而可 fork 的 runtime
+### 5. 可自托管的共享运行时
 
-项目使用 MIT License，并把 provider 专用行为集中在 adapter。团队可以检查和修改 prompt、权限、
-工具、会话、MCP、hooks 和 sandbox，而不依赖托管控制面。
+CLI、Web UI 和 [REST/SSE 接口](../packages/http-adapter/README.md)共用同一个 Core 运行时。
+可以从 TUI 将当前会话交给浏览器，也可以[自托管 Web 服务](../packages/web-ui/README.md)，接入企业微信、微信和定时任务。
+这些入口不需要 DSCode 提供托管控制面，但模型请求仍会发往配置的供应商。
 
 ## 我们不做的宣传
 
@@ -73,8 +71,7 @@ diff 和人工接管率，而不是比较功能清单。
 
 ## 官方资料
 
-- [DeepSeek V4 发布说明](https://api-docs.deepseek.com/news/news260424/)
-- [DeepSeek 模型与价格](https://api-docs.deepseek.com/quick_start/pricing/)
+- [DeepSeek 图片输入](https://api-docs.deepseek.com/guides/vision)
 - [Claude Code 并行 agent](https://code.claude.com/docs/en/agents)
 - [Claude Code subagent 与 worktree](https://code.claude.com/docs/en/sub-agents)
 - [Claude Code sandbox](https://code.claude.com/docs/en/sandboxing)

@@ -8,11 +8,10 @@ import {
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
 import { StdioTransport } from "@earendil-works/pi-mcp";
-import { Container, stripTerminalSequences, Text } from "@earendil-works/pi-tui";
+import { compactCodemodeRenderer } from "./codemode-renderer.ts";
 import { isStandalone } from "./distribution.ts";
 import { stripModelCredentialEnvironment } from "./providers.ts";
 import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
-import { renderToolCall } from "./tool-ui.ts";
 
 let credentialGuard: Promise<void> | undefined;
 const guardedTransports = new WeakSet<typeof StdioTransport>();
@@ -66,26 +65,7 @@ export function isMcpTool(name: string): boolean {
 }
 
 function registerCodemode(pi: ExtensionAPI) {
-  pi.registerToolRenderer((name, next) => {
-    const upstream = next();
-    const renderCall = upstream?.renderCall;
-    if (name !== "codemode" || !renderCall) return upstream;
-    return {
-      ...upstream,
-      renderShell: "self",
-      renderCall(args, theme, context) {
-        const view = renderCall(args, theme, context);
-        // Pi 1.6 draws the plain title as its first Text. Leave diagnostics and unfamiliar layouts intact.
-        if (view instanceof Container) {
-          const title = view.children[0];
-          if (title instanceof Text && stripTerminalSequences(title.render(name.length).join("\n")) === name) {
-            view.children[0] = renderToolCall("Code", undefined, theme, context);
-          }
-        }
-        return view;
-      },
-    };
-  });
+  pi.registerToolRenderer(compactCodemodeRenderer);
   return createCodemodeExtension({ mode: "on", models: false })(pi);
 }
 

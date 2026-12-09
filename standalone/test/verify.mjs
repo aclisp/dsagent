@@ -171,6 +171,8 @@ async function check(name, body) {
   console.log(JSON.stringify(results.at(-1)));
 }
 const base = ["--base-url", `http://127.0.0.1:${server.address().port}`, "--no-session"];
+// Pi's unconfigured DeepSeek default is text-only. Image probes need a vision model.
+const vision = ["--provider", "deepseek", "--model", "deepseek-flash"];
 try {
   await check("TUI/Web/TUI continuation in relocated standalone", async () => {
     await verifyWebHandoff({ executable: path.join(scratch, executable), args: [], parentDirectory: scratch,
@@ -286,9 +288,12 @@ try {
     }
   });
   await check("image attachment through embedded WASM worker", async () => {
-    const result = await run("dscode",[...base,"@image.png","-p","describe image"]);
-    assert.equal(result.code,0,result.stderr);
-    assert.ok(payload.input.some(item=>Array.isArray(item.content) && item.content.some(part=>part.type === "input_image")),JSON.stringify(payload));
+    payload = undefined;
+    const result = await run("dscode", [...base, ...vision, "@image.png", "-p", "describe image"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "standalone ok", result.stderr);
+    assert.ok(payload?.input?.some(item => Array.isArray(item.content) && item.content.some(part => part.type === "input_image")),
+      "model request had no attached image");
   });
   await check("JSONL", async () => {
     const result = await run("dscode", [...base, "--mode", "json", "-p", "reply once"]);
@@ -311,7 +316,7 @@ try {
   if ((process.platform === "darwin" || windows) && process.env.DSCODE_TEST_CLIPBOARD_IMAGE === "1") await check("TUI image paste from host clipboard", async () => {
     try {
       payload = undefined;
-      const result = await run("dscode", base, false, "paste");
+      const result = await run("dscode", [...base, ...vision], false, "paste");
       assert.equal(result.timedOut, false, result.stdout + result.stderr);
       assert.equal(result.code, 0, result.stdout + result.stderr);
       assert.ok(payload?.input.some(item=>Array.isArray(item.content) && item.content.some(part=>part.type === "input_image")), "model request had no pasted image");

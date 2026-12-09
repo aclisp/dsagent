@@ -1,4 +1,6 @@
 import { getBuiltinSkillPath } from "./builtin-skills.ts";
+import type { InteractiveScheduler } from "./interactive-scheduler.ts";
+import type { TuiScheduledTurns } from "./tui-scheduled-turns.ts";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
   getCurrentSystemMessage,
@@ -150,6 +152,8 @@ export interface DSCodeExtensionHooks {
   terminalResume?: TerminalResume;
   webContinuation?: WebContinuationController;
   scheduledTasks?: boolean;
+  schedules?: InteractiveScheduler;
+  getTuiScheduledTurns?: (ctx: ExtensionContext) => TuiScheduledTurns | undefined;
   artifactCommand?: (args: readonly string[], signal?: AbortSignal) => Promise<AgentToolResult<unknown>>;
   onSessionReady?: (runtime: DSCodeSessionRuntime) => void;
 }
@@ -162,7 +166,7 @@ export function createDSCodeExtension(
   return {
     name: "dscode",
     factory(pi) {
-      registerDSCodeProjectTrust(pi);
+      registerDSCodeProjectTrust(pi, undefined, (cwd, trusted) => hooks.schedules?.recordTrust(cwd, trusted));
       const processes = new ManagedProcessRegistry();
       let approvalQueue = Promise.resolve();
       const enqueueApproval = <T>(handler: () => Promise<T>): Promise<T> => {
@@ -192,7 +196,7 @@ export function createDSCodeExtension(
       const sessionRuntime: DSCodeSessionRuntime = {
         get sessionDir() { return currentContext.sessionManager.getSessionDir(); },
         assertIdle() {
-          if (!currentContext.isIdle() || currentContext.hasPendingMessages()) {
+          if (!currentContext.isIdle() || currentContext.hasPendingMessages() || hooks.schedules?.busy) {
             throw new Error("Finish the current turn, approval, or queued work before handing off.");
           }
           if (processes.list().some((job) => job.running)) {
@@ -268,11 +272,11 @@ export function createDSCodeExtension(
       registerNaturalExit(pi);
       registerSessionCommands(pi);
       hooks.webContinuation?.register(pi, options);
-      if ((hooks.scheduledTasks || hooks.artifactCommand) && !options.noSkills) {
+      if ((hooks.scheduledTasks || hooks.schedules || hooks.artifactCommand) && !options.noSkills) {
         pi.on("resources_discover", async () => {
           const loaded = new Set(pi.getCommands().filter(command => command.source === "skill").map(command => command.name));
           const skills = [
-            ...(hooks.scheduledTasks && !loaded.has("skill:scheduled-tasks") ? [getBuiltinSkillPath("scheduled-tasks")] : []),
+            ...((hooks.scheduledTasks || (hooks.schedules && currentContext?.mode === "tui")) && !loaded.has("skill:scheduled-tasks") ? [getBuiltinSkillPath("scheduled-tasks")] : []),
             ...(hooks.artifactCommand && !loaded.has("skill:publish-artifact") ? [getBuiltinSkillPath("publish-artifact")] : []),
           ];
           return { skillPaths: await Promise.all(skills) };
@@ -335,7 +339,11 @@ export function createDSCodeExtension(
         }
         await queueSessionPartition(ctx);
         hooks.onSessionReady?.(sessionRuntime);
-        if (ctx.mode === "tui") hooks.webContinuation?.attach(sessionRuntime, ctx);
+        if (ctx.mode === "tui") {
+          const turns = hooks.getTuiScheduledTurns?.(ctx);
+          if (hooks.webContinuation) await hooks.webContinuation.attach(sessionRuntime, ctx, turns);
+          else if (turns) await hooks.schedules?.attach(ctx, turns, true);
+        }
       });
 
       pi.on("session_info_changed", async (_event, ctx) => {
@@ -367,7 +375,11 @@ export function createDSCodeExtension(
         if (ctx.mode === "tui") {
           if (_event.reason !== "quit") hooks.terminalResume?.clear();
           hooks.webContinuation?.detach();
-          if (_event.reason === "quit") await hooks.webContinuation?.close();
+          hooks.schedules?.detach();
+          if (_event.reason === "quit") {
+            try { await hooks.schedules?.close(); }
+            finally { await hooks.webContinuation?.close(); }
+          }
         }
         mcpPermissions.clear();
         try {
@@ -399,6 +411,11 @@ export function createDSCodeExtension(
       pi.on("tool_call", async (event, ctx) => {
         activateRestoredTools();
         if (options.noTools) return { block: true, reason: "All tools are disabled by --no-tools." };
+        if (hooks.schedules && ctx.mode === "tui" && event.toolName === "apply_patch" && isRecord(event.input) &&
+          typeof event.input.input === "string" && /^\*\*\* (?:Add File|Update File|Delete File|Move to): (?:\.\/)?\.dscode\/schedules\.yaml\s*$/mu.test(event.input.input) &&
+          !await hooks.schedules.prepareEdit()) {
+          return { block: true, reason: "This TUI cannot manage scheduled tasks without a trusted workspace and an active workspace scheduler. Review the terminal's scheduler notices." };
+        }
         if (
           event.toolName === "bash" ||
           event.toolName === "edit" ||
@@ -1203,6 +1220,7 @@ async function requestCommandAccess(
     choice = await ctx.ui.select(
       `${boundary === "network" ? "Allow network access?" : "Allow unrestricted host access?"}\n${oneLine(command, 100)}\nCurrent: ${sandbox}`,
       ["Allow once", "Allow this command for this session", "Deny"],
+      { blockedKind: "permission" },
     );
   } finally {
     ctx.ui.setWorkingVisible(true);

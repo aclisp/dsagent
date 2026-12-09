@@ -12,6 +12,7 @@ import type {
   SessionPortTurnStartedListener,
   SessionPortTurnSubmission,
 } from "@aclisp/dsagent-http-adapter/session-port";
+import type { WorkspaceScheduler } from "@aclisp/dsagent-core/session-runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertValidScheduleTimezone,
@@ -22,6 +23,8 @@ import {
   type SourceDeliveryRegistration,
   type TaskScheduler,
 } from "../src/task-scheduler.ts";
+import { openWorkspaceScheduler } from "../src/workspace-scheduler.ts";
+import { acquireBackgroundResources } from "../src/background-resources.ts";
 
 class FakeSessionPort implements SessionPort {
   readonly submissions: Array<{
@@ -116,9 +119,11 @@ class FakeSourceDelivery implements ScheduledSourceDeliveryPort {
 
 const temporaryDirectories: string[] = [];
 const schedulers: TaskScheduler[] = [];
+const sharedSchedulers: WorkspaceScheduler[] = [];
 
 afterEach(async () => {
   await Promise.all(schedulers.splice(0).map((scheduler) => scheduler.dispose()));
+  await Promise.all(sharedSchedulers.splice(0).map(scheduler => scheduler.close()));
   vi.useRealTimers();
   await Promise.all(
     temporaryDirectories.splice(0).map((directory) =>
@@ -155,6 +160,45 @@ function logger() {
 }
 
 describe("task scheduler", () => {
+  it("keeps the lease and retries a deadline crossed during handoff only against the new port", async () => {
+    vi.useFakeTimers();
+    const root = await workspace();
+    await writeSchedules(root, `version: 1\ntasks:\n  - id: crossing\n    enabled: true\n    type: once\n    at: "${new Date(Date.now() + 1000).toISOString()}"\n    delivery: session\n    prompt: crossing-during-handoff\n`);
+    const scheduler = await openWorkspaceScheduler({ workspacePath: root, onNotice: vi.fn(), onOwnershipLost: vi.fn() });
+    sharedSchedulers.push(scheduler);
+    const tui = new FakeSessionPort();
+    const web = new FakeSessionPort();
+    scheduler.setTarget({ kind: "tui", workspaceId: "terminal", port: tui });
+    scheduler.setTarget(undefined);
+    const anotherInstance = () => acquireBackgroundResources({ workspace: root, accounts: [], onCompromised: vi.fn() });
+    await expect(anotherInstance()).rejects.toThrow("already in use");
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(async () => expect((await readStatus(root)).tasks[0].currentRun?.status).toBe("submitting"));
+    expect(tui.submissions).toEqual([]);
+    expect(web.submissions).toEqual([]);
+    scheduler.setTarget({ kind: "web", workspaceId: "browser", port: web });
+    await vi.advanceTimersByTimeAsync(15000);
+    await waitForSubmission(web, 1);
+    await vi.waitFor(async () => expect((await readStatus(root)).tasks[0].currentRun?.status).toBe("running"));
+    await web.emit({ status: "completed", turnId: "turn-1", output: "done" });
+    scheduler.setTarget({ kind: "tui", workspaceId: "terminal", port: tui });
+    expect((await readStatus(root)).tasks[0].lastRun.status).toBe("completed");
+    expect(tui.submissions).toEqual([]);
+    expect(web.submissions[0]).toMatchObject({ workspaceId: "browser", message: expect.stringContaining("crossing-during-handoff") });
+    await expect(anotherInstance()).rejects.toThrow("already in use");
+  });
+
+  it("does not consume overdue source tasks in a TUI-only workspace", async () => {
+    const root = await workspace();
+    await writeSchedules(root, `version: 1\ntasks:\n  - id: source\n    enabled: true\n    type: once\n    at: "${new Date(Date.now() - 60000).toISOString()}"\n    delivery: source\n    prompt: for-im-only\n`);
+    const scheduler = await openWorkspaceScheduler({ workspacePath: root, onNotice: vi.fn(), onOwnershipLost: vi.fn() });
+    sharedSchedulers.push(scheduler);
+    const tui = new FakeSessionPort();
+    scheduler.setTarget({ kind: "tui", workspaceId: "terminal", port: tui });
+    expect(await readFile(path.join(root, ".dscode", "schedules.yaml"), "utf8")).toContain("enabled: true");
+    expect(tui.submissions).toEqual([]);
+  });
+
   it("defaults the server timezone and validates explicit values", async () => {
     expect(DEFAULT_TIMEZONE).toBe("Asia/Shanghai");
     expect(resolveConfiguredTimezone(undefined)).toBe("Asia/Shanghai");

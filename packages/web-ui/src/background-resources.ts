@@ -13,7 +13,7 @@ export function backgroundCoordinationDirectory(): string {
 }
 
 export async function acquireBackgroundResources(options: {
-  workspace: string;
+  workspace?: string;
   accounts: readonly { key: string; label: string }[];
   directory?: string;
   onCompromised(error: Error): void;
@@ -22,13 +22,13 @@ export async function acquireBackgroundResources(options: {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Invalid service coordination directory");
-  await mkdir(options.workspace, { recursive: true });
-  let workspace = await realpath(options.workspace);
-  if (process.platform === "win32") workspace = workspace.toLowerCase();
-  const resources = new Map<string, string>([
-    [`scheduler:${workspace}`, `scheduler for ${options.workspace}`],
-    ...options.accounts.map(({ key, label }) => [`account:${key}`, label] as const),
-  ]);
+  const resources = new Map<string, string>(options.accounts.map(({ key, label }) => [`account:${key}`, label]));
+  if (options.workspace !== undefined) {
+    await mkdir(options.workspace, { recursive: true });
+    let workspace = await realpath(options.workspace);
+    if (process.platform === "win32") workspace = workspace.toLowerCase();
+    resources.set(`scheduler:${workspace}`, `scheduler for ${options.workspace}`);
+  }
   const releases: Array<() => Promise<void>> = [];
   const release = async () => {
     const results = await Promise.allSettled(releases.splice(0).reverse().map(unlock => unlock()));
@@ -43,7 +43,7 @@ export async function acquireBackgroundResources(options: {
         }));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ELOCKED") {
-          throw new Error(`Service resource is already in use: ${label}. Stop the owning /web or Server first.`);
+          throw new Error(`Service resource is already in use: ${label}. Stop the owning DSCode or Server first.`);
         }
         throw new Error(`Cannot acquire service resource: ${label}`, { cause: error });
       }

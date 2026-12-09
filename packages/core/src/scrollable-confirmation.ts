@@ -36,6 +36,7 @@ export function confirmScrollable<T>(
     {
       overlay: true,
       overlayOptions: { width: "90%", maxHeight: "90%", anchor: "center", margin: 1 },
+      blocked: { kind: "permission", message: options.title },
     },
   );
 }

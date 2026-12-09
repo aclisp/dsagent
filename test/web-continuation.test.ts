@@ -362,6 +362,25 @@ describe("TUI Web ownership", () => {
     expect(h.ui.setWidget).toHaveBeenLastCalledWith("dscode-web", undefined);
   });
 
+  it("retains Web on cancelled resumption and closes it only after the replacement is restored", async () => {
+    const h = await setup();
+    h.service.suspendForTakeback = vi.fn(() => ({ position: null }));
+    h.service.resumeAfterTakeback = vi.fn();
+    vi.mocked(h.ctx.newSession).mockResolvedValueOnce({ cancelled: true });
+    await h.run("web");
+    await h.run("tui");
+    expect(h.service.suspendForTakeback).toHaveBeenCalledOnce();
+    expect(h.service.close).not.toHaveBeenCalled();
+    expect(h.service.resumeAfterTakeback).toHaveBeenCalledOnce();
+    expect(h.ui.notify).toHaveBeenLastCalledWith("TUI resumption was cancelled; Web is still running.", "warning");
+    vi.mocked(h.runtime.restoreOptions).mockImplementationOnce(async () => {
+      expect(h.service.close).not.toHaveBeenCalled();
+    });
+    await h.run("tui");
+    expect(h.service.close).toHaveBeenCalledOnce();
+    expect(h.service.resumeAfterTakeback).toHaveBeenCalledOnce();
+  });
+
   it("keeps a successfully started service when saving workspace settings fails", async () => {
     const h = await setup();
     await writeFile(path.join(h.root, "config.json"), "{}");

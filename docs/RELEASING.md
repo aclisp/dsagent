@@ -1,101 +1,48 @@
 # Releasing DSCode
 
-DSCode is released as a public Docker Hub image from the public GitHub
-repository. The repository's npm packages remain private and are not published.
-
-## Branches and versioning
-
-- `dev`: daily development branch
-- `main`: protected release branch and GitHub default branch
-
-The root package and `packages/core/package.json` must keep the same version.
-The current version is `1.13.0`; all existing release tags are immutable. Pick
-the next version following semver based on the shipped changes.
+DSCode ships standalone executables on GitHub Releases and container images on
+Docker Hub. The npm packages remain private.
 
 ## Normal release flow
 
-1. Develop and validate on `dev`.
-2. Update the matching versions on `dev`:
+1. Choose the next semver version and apply it to both `package.json`
+   and `packages/core/package.json`. For example, for a patch release:
 
    ```bash
    npm version patch --no-git-tag-version
    npm version patch --no-git-tag-version --prefix packages/core
-   pnpm install --lockfile-only
    pnpm check
    ```
 
-3. Open a pull request from `dev` to `main`. CI requires a version change for
-   source changes and verifies that the root and Core packages remain private
-   and in lockstep.
-4. Merge after CI passes. A versioned `main` commit triggers
-   `.github/workflows/release.yml`, which creates the matching immutable
-   `vX.Y.Z` Git tag and GitHub Release.
-5. The release workflow calls `.github/workflows/publish-image.yml`. It builds
-   and smoke-tests both AMD64 variants before publishing them to Docker Hub:
+2. Push the version bump to `dev`, then open the release PR from `dev`
+   to `main`. Wait for CI to pass, then merge using the repository's
+   [merge-commit ruleset](https://github.com/aclisp/dsagent/rules/28812631).
+3. After CI passes on the new `main` commit, the
+   [release workflow](../.github/workflows/release.yml) creates the tag and Release
+   if the version changed. Let automation create the tag; do not move a release tag.
 
-   ```text
-   docker.io/aclisp/dsagent:X.Y.Z
-   docker.io/aclisp/dsagent:latest
-   docker.io/aclisp/dsagent:X.Y.Z-lean
-   docker.io/aclisp/dsagent:lean
-   ```
+## Verify the release
 
-The unqualified `latest` and `lean` tags are convenience aliases. Production
-deployments should pin a version tag or image digest. Each published image
-also receives SBOM and provenance attestations.
+- Confirm `vX.Y.Z` and its [GitHub Release](https://github.com/aclisp/dsagent/releases)
+  point to the release merge commit.
+- Check that the release includes archives for macOS arm64, Linux x64, and
+  Windows x64, with a SHA-256 file inside each archive. The Release can appear
+  before all three uploads finish.
+- Confirm the image workflow published `docker.io/aclisp/dsagent:X.Y.Z` and
+  `docker.io/aclisp/dsagent:X.Y.Z-lean`. `latest` and `lean` are moving aliases;
+  production deployments should pin a version or image digest.
 
-## Retry and historical backfill
+## Retry failures
 
-`publish-image.yml` supports `workflow_dispatch`. Use it to retry a failed
-publication or backfill an existing release such as `v0.9.4`; provide the
-immutable Git tag and, when useful, its commit SHA. The workflow verifies that
-the tag points to a commit reachable from `main` and that its package version
-matches the tag. It never moves or recreates an existing Git tag.
+- **No GitHub Release:** Check CI on `main` and the **Create GitHub release** run.
+  Automatic releases require a version change and only run for the current tip of `main`.
+- **Missing executable:** Use **Re-run failed jobs** on the original release run.
+  Rerunning the whole workflow after the Release exists skips the asset jobs.
+- **Failed image publication:** Run [**Publish Docker images**](../.github/workflows/publish-image.yml)
+  manually on `main` with `tag` set to the existing `vX.Y.Z`. Leave `sha` blank to
+  use the tag target. If login fails, check the `DOCKERHUB_USERNAME` and
+  `DOCKERHUB_TOKEN` repository secrets.
 
-The initial Docker Hub backfill for the registry migration is:
-
-```text
-v0.9.4 -> docker.io/aclisp/dsagent:0.9.4 and :0.9.4-lean
-aliases -> :latest and :lean
-```
-
-Existing GHCR images are retained temporarily for rollback and are not the
-default distribution.
-
-## Docker images
-
-The default product image is the full tools image built from
-`deploy/tools.Dockerfile`. The lean image is published separately with the
-`-lean` suffix. Both currently target `linux/amd64`; add another architecture
-only after it has passed an explicit deployment validation.
-
-The Docker smoke gate starts each image, checks its entrypoint and required
-runtime files, then checks the `/health` endpoint and published port. It does
-not call an LLM, provider, or WeCom service. Run the same check locally after
-building images when needed:
-
-```bash
-node scripts/docker-smoke.mjs dscode-server dscode-server:lean
-```
-
-## Image registry permissions
-
-The Docker Hub repository `aclisp/dsagent` must be **Public** so end users can
-pull the image without credentials. The publish workflow logs in with a Docker
-Hub Access Token stored in the GitHub repository secrets
-`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; neither value belongs in the
-repository files. The token should have push access without delete access.
-
-## Recommended GitHub settings
-
-Protect `main` with these repository rules:
-
-- set `main` as the default branch
-- require a pull request before merging
-- require the `CI / check` status check
-- block force pushes and branch deletion
-- allow release automation to create tags and GitHub Releases
-
-Keep `dev` as the normal development branch. Changes from the original
-`thinkany-ai/dscode` repository are reviewed and integrated selectively under
-the policy in [UPSTREAM.md](UPSTREAM.md).
+**Do not use the image retry workflow to backfill an old release unless you intend
+to move `latest` and `lean` back to it.** A manual run also updates those aliases;
+it does not move the Git tag.

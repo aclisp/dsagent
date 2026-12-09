@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import type { ProactiveDeliveryListener } from "@aclisp/dsagent-chat-client";
 import type {
+  ScheduledSourceDeliveryPort,
+  SourceDeliveryRegistration,
   SessionPort,
   SessionPortTurnContext,
   SessionPortTurnEvent,
   SessionPortTurnStartedEvent,
-} from "@aclisp/dsagent-http-adapter/session-port";
+} from "@aclisp/dsagent-core/session-runtime";
 import { Cron } from "croner";
 import {
   disableScheduleTask,
@@ -21,6 +22,7 @@ import {
   type ScheduleValidationError,
   type ValidScheduleConfig,
 } from "./schedule-config.ts";
+export type { ScheduledSourceDeliveryPort, SourceDeliveryRegistration } from "@aclisp/dsagent-core/session-runtime";
 
 const SCHEDULE_FILE = "schedules.yaml";
 const STATUS_FILE = "schedules.status.json";
@@ -125,19 +127,6 @@ interface TurnContext {
   run: RuntimeRun;
 }
 
-export type SourceDeliveryRegistration =
-  | "registered"
-  | "unavailable"
-  | "failed";
-
-export interface ScheduledSourceDeliveryPort {
-  registerTurnForSourceDelivery(
-    turnId: string,
-    conversationAlias: string,
-    listener?: ProactiveDeliveryListener,
-  ): SourceDeliveryRegistration;
-}
-
 export interface TaskSchedulerLogger {
   error(context: Record<string, unknown>, message: string): void;
   info?(context: Record<string, unknown>, message: string): void;
@@ -148,7 +137,8 @@ export interface CreateTaskSchedulerOptions {
   workspacePath: string;
   timezone: string;
   sessionPort: SessionPort;
-  sourceDelivery?: ScheduledSourceDeliveryPort;
+  sourceDelivery?: ScheduledSourceDeliveryPort | undefined;
+  supportsDelivery?: (delivery: ScheduleDelivery) => boolean;
   logger: TaskSchedulerLogger;
   now?: () => Date;
   random?: () => number;
@@ -166,6 +156,7 @@ export interface TaskScheduler {
   readonly statusFilePath: string;
   reload(): Promise<void>;
   start(): void;
+  targetChanged(): void;
   getStatus(): string;
   dispose(): Promise<void>;
 }
@@ -320,6 +311,7 @@ class DefaultTaskScheduler implements TaskScheduler {
   private readonly retryDelaysMs: readonly number[];
   private readonly runtimes = new Map<string, TaskRuntime>();
   private readonly turnContexts = new Map<string, TurnContext>();
+  private readonly occurrences = new Set<Promise<void>>();
   private readonly pendingSourceBindings = new Map<string, PendingSourceBinding>();
   private readonly deliveryByTaskId = new Map<string, ScheduleDelivery>();
   private readonly unsubscribeSessionPort: () => void;
@@ -401,7 +393,7 @@ class DefaultTaskScheduler implements TaskScheduler {
     // Preparation/listen can cross a deadline. Normalize missed one-time tasks
     // again rather than turning startup latency into catch-up execution.
     const missed = [...this.runtimes.values()].some(runtime =>
-      runtime.task.enabled && runtime.task.type === "once" && runtime.task.atDate.getTime() <= this.now().getTime());
+      this.eligible(runtime.task) && runtime.task.enabled && runtime.task.type === "once" && runtime.task.atDate.getTime() <= this.now().getTime());
     if (!missed) { this.scheduleJobs(); void this.persistStatus(false); return; }
     void this.reload().catch(error => {
       this.options.logger.error({ err: error }, "Scheduler activation reload failed");
@@ -468,6 +460,28 @@ class DefaultTaskScheduler implements TaskScheduler {
     }
   }
 
+  private eligible(task: ScheduleTask): boolean {
+    return this.options.supportsDelivery?.(task.delivery) ?? true;
+  }
+
+  targetChanged(): void {
+    if (this.disposed || this.paused) return;
+    for (const runtime of this.runtimes.values()) {
+      if (this.eligible(runtime.task)) continue;
+      this.stopJob(runtime);
+      if (runtime.currentRun?.status === "submitting") {
+        this.cancelSubmittingRun(runtime, "configuration_changed");
+      }
+    }
+    // Recalculate missed source occurrences only when their Web host returns.
+    if ([...this.runtimes.values()].some(runtime => runtime.task.delivery === "source" && this.eligible(runtime.task) && runtime.task.enabled && !runtime.job)) {
+      void this.reload().catch(() => this.options.logger.error({}, "Could not reload scheduled source tasks"));
+    } else {
+      this.scheduleJobs();
+      void this.persistStatus(false);
+    }
+  }
+
   private async normalizeInactiveTasks(
     config: ValidScheduleConfig,
   ): Promise<ScheduleConfig> {
@@ -480,7 +494,7 @@ class DefaultTaskScheduler implements TaskScheduler {
       const now = this.now();
       const target = current.tasks.find(
         (task) =>
-          task.enabled &&
+          this.eligible(task) && task.enabled &&
           ((task.type === "once" && task.atDate.getTime() <= now.getTime()) ||
             (task.type === "cron" && task.nextRunAt === null)),
       );
@@ -521,7 +535,7 @@ class DefaultTaskScheduler implements TaskScheduler {
     if (config.valid) {
       const now = this.now().getTime();
       for (const task of config.tasks) {
-        if (task.enabled && task.type === "once" && task.atDate.getTime() <= now) {
+        if (this.eligible(task) && task.enabled && task.type === "once" && task.atDate.getTime() <= now) {
           missedOnce.set(task.id, task.atDate);
         }
       }
@@ -603,7 +617,6 @@ class DefaultTaskScheduler implements TaskScheduler {
     const previous = new Map(this.runtimes);
     const previousPending = new Map(this.pendingSourceBindings);
     const nextPending = new Map<string, PendingSourceBinding>();
-    this.stopJobs();
     this.runtimes.clear();
 
     for (const task of config.tasks) {
@@ -619,11 +632,15 @@ class DefaultTaskScheduler implements TaskScheduler {
           old.currentRun?.status === "submitting";
         runtime.task = task;
         runtime.scheduleStatus = scheduleStatus(task);
-        runtime.nextRunAt = nextRunAt(task);
+        // A target change may refresh source-task eligibility. Keep unrelated
+        // session timers armed across the status write and the handoff itself.
+        if (!task.enabled || !this.eligible(task)) this.stopJob(runtime);
+        if (!runtime.job) runtime.nextRunAt = nextRunAt(task);
         if (disabledWhileSubmitting) {
           this.cancelSubmittingRun(runtime, "configuration_changed");
         }
       } else {
+        if (old) this.stopJob(old);
         if (old?.currentRun?.status === "submitting") {
           this.cancelSubmittingRun(old, "configuration_changed");
         }
@@ -696,6 +713,7 @@ class DefaultTaskScheduler implements TaskScheduler {
     }
 
     for (const runtime of previous.values()) {
+      this.stopJob(runtime);
       if (runtime.currentRun?.status === "submitting") {
         this.cancelSubmittingRun(runtime, "configuration_changed");
       }
@@ -873,7 +891,7 @@ class DefaultTaskScheduler implements TaskScheduler {
   private scheduleJobs(): void {
     if (this.disposed || this.paused || !this.statusWritable || !this.observedConfig?.valid) return;
     for (const runtime of this.runtimes.values()) {
-      if (!runtime.task.enabled || runtime.job) continue;
+      if (!this.eligible(runtime.task) || !runtime.task.enabled || runtime.job) continue;
       if (runtime.task.delivery === "source" && runtime.sourceAlias === undefined) {
         continue;
       }
@@ -901,7 +919,7 @@ class DefaultTaskScheduler implements TaskScheduler {
         runtime.task.type === "cron" ? self.nextRun(this.now()) : null;
       runtime.nextRunAt = plannedAt?.toISOString() ?? null;
       const consume = runtime.task.type === "once" || plannedAt === null;
-      void this.handleOccurrence(runtime, scheduledAt, consume).catch(
+      const occurrence = this.handleOccurrence(runtime, scheduledAt, consume).catch(
         (error: unknown) => {
           this.options.logger.error(
             { err: error, taskId: runtime.task.id },
@@ -909,15 +927,19 @@ class DefaultTaskScheduler implements TaskScheduler {
           );
         },
       );
+      this.occurrences.add(occurrence);
+      void occurrence.then(() => this.occurrences.delete(occurrence));
     });
     runtime.job = job;
   }
 
   private stopJobs(): void {
-    for (const runtime of this.runtimes.values()) {
-      runtime.job?.stop();
-      delete runtime.job;
-    }
+    for (const runtime of this.runtimes.values()) this.stopJob(runtime);
+  }
+
+  private stopJob(runtime: TaskRuntime): void {
+    runtime.job?.stop();
+    delete runtime.job;
   }
 
   private async consumeTask(runtime: TaskRuntime): Promise<boolean> {
@@ -936,8 +958,7 @@ class DefaultTaskScheduler implements TaskScheduler {
     runtime.scheduleStatus =
       runtime.task.type === "cron" ? "exhausted" : "paused";
     runtime.nextRunAt = null;
-    runtime.job?.stop();
-    delete runtime.job;
+    this.stopJob(runtime);
     return true;
   }
 
@@ -969,7 +990,7 @@ class DefaultTaskScheduler implements TaskScheduler {
       if (this.disposed) return;
       if (
         this.runtimes.get(runtime.task.id) !== runtime ||
-        !runtime.task.enabled
+        !runtime.task.enabled || !this.eligible(runtime.task)
       ) {
         return;
       }
@@ -984,7 +1005,7 @@ class DefaultTaskScheduler implements TaskScheduler {
         await this.reload();
         return;
       }
-      if (this.runtimes.get(runtime.task.id) !== runtime) return;
+      if (this.disposed || this.runtimes.get(runtime.task.id) !== runtime || !this.eligible(runtime.task)) return;
       if (this.now().getTime() - scheduledAt.getTime() > LATE_TOLERANCE_MS) {
         this.recordSkip(runtime, scheduledAt, "late");
         await this.persistStatus(false);
@@ -1036,7 +1057,7 @@ class DefaultTaskScheduler implements TaskScheduler {
     releaseInitialSubmission: () => void,
   ): Promise<void> {
     for (let attempt = 1; attempt <= this.retryDelaysMs.length + 1; attempt += 1) {
-      if (this.disposed || run.cancelled) return;
+      if (this.disposed || run.cancelled || !this.eligible(runtime.task)) return;
       run.attempt = attempt;
       if (attempt > 1 && !(await this.persistStatus(false))) {
         this.finishSubmission(runtime, run, "submission_failed", "status_unavailable");
@@ -1045,6 +1066,7 @@ class DefaultTaskScheduler implements TaskScheduler {
 
       let submission: Awaited<ReturnType<SessionPort["submitTurn"]>>;
       try {
+        if (this.disposed || run.cancelled || !this.eligible(runtime.task)) return;
         const sourceContext: SessionPortTurnContext | undefined =
           runtime.task.delivery === "source" && runtime.sourceAlias !== undefined
             ? {
@@ -1287,6 +1309,7 @@ class DefaultTaskScheduler implements TaskScheduler {
     this.pendingSourceBindings.clear();
     await this.configPollTask;
     await this.reloadChain;
+    await Promise.all(this.occurrences);
     await this.persistStatus(true);
   }
 }

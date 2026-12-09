@@ -24,6 +24,7 @@ export async function startWebContinuation(options: StartWebContinuationOptions)
     deferAdmission: true,
     deferBackgroundServices: true,
     strictBackgroundStartup: true,
+    ...(options.sharedScheduler !== undefined ? { sharedScheduler: options.sharedScheduler } : {}),
     chatProviders: providers,
     onBackgroundServices: services => { background = services; },
     ...(options.onNotice ? { onBackgroundNotice: options.onNotice } : {}),
@@ -61,6 +62,12 @@ export async function startWebContinuation(options: StartWebContinuationOptions)
     activate() { control!.openAdmission(); background!.start(); },
     status: () => background!.status(),
     prepareTakeback: () => control!.prepareTakeback(workspaceId),
+    suspendForTakeback() {
+      const position = control!.suspendForTakeback(workspaceId);
+      background!.suspend();
+      return position;
+    },
+    resumeAfterTakeback() { control!.openAdmission(); background!.resume(); },
     close,
   };
 }

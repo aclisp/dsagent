@@ -4,66 +4,65 @@
 
 ## Positioning
 
-Claude Code and Codex are broad, mature coding-agent products. DSCode is a smaller, opinionated runtime
-built around DeepSeek V4 Flash by default, with optional OpenAI API and Codex subscription models.
+DSCode is an open-source agent runtime built on Pi. It defaults to DeepSeek Flash (`deepseek-flash`)
+and supports other model providers. It is designed for local repositories and self-hosted deployments,
+where you can inspect and change the tools, permissions, and runtime behavior.
 
-The case for DSCode is not that competitors lack agents, worktrees, sandboxing, or extensions—they have
-all of those. The difference is the design center:
-
-> DSCode keeps a DeepSeek-optimized local runtime while allowing vision-capable OpenAI/Codex models when
-> a task needs capabilities that DeepSeek V4 Flash does not provide.
+Claude Code and Codex also support parallel agents, worktrees, sandboxing, and extensions. The
+differences are in model defaults, how you interact with each product, and how you can deploy it.
 
 ## Current comparison
 
 | Dimension | DSCode | Claude Code | Codex |
 | --- | --- | --- | --- |
-| Design center | Local repositories with DeepSeek defaults and provider choice | General-purpose Claude coding workflows | OpenAI coding workflows across CLI, IDE, app, and cloud |
-| DeepSeek integration | Dedicated Responses adapter, stateless replay, effort mapping, payload cleanup, schema-based patch tool | DeepSeek exposes an Anthropic-compatible endpoint and documents Claude Code integration | General-purpose runtime; DSCode does not claim feature parity when using third-party providers |
-| Model access and images | DeepSeek API key, OpenAI API key, or eligible ChatGPT plan; image input on models that advertise vision support | Claude account/API access with multimodal support | ChatGPT plan or OpenAI API access with multimodal support |
-| Context and cost | 1M context; `/status` exposes DeepSeek cache hits, tokens, reasoning, and estimated cost | Product-specific context and usage reporting | Product-specific context and usage reporting |
-| Parallel work | Background CLI children via process tools; explicit worktree coordination | Subagents, background agents, agent teams, and worktree isolation | Subagents plus worktrees in supported surfaces |
-| Safety | Workspace sandbox and no command network by default; scoped per-command network/host approvals; durable patch checkpoints | Configurable permission and sandbox system with filesystem and network controls | OS sandbox, approvals, and no network by default for local commands |
-| Runtime ownership | MIT-licensed runtime with a focused DeepSeek adapter | Full product runtime is proprietary; Anthropic publishes its sandbox runtime separately | Open-source CLI plus broader OpenAI product surfaces |
+| Design focus | Local repositories and self-hosting; DeepSeek by default, with provider choice | General-purpose Claude coding workflows | General-purpose OpenAI coding workflows |
+| DeepSeek integration | Responses by default, with request and effort adaptation and local session replay | DeepSeek documents an [Anthropic-compatible integration](https://api-docs.deepseek.com/guides/anthropic_api) | DeepSeek documents a [Responses-compatible integration](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/) |
+| Model access and images | Multiple providers; `openai` accepts a ChatGPT account or API key. DeepSeek Flash accepts images; V4 Pro is text-only | Claude account or API; image support depends on the model | ChatGPT plan or API key; image support depends on the model and client |
+| Context and cost | 1M context for the built-in DeepSeek models; `/status` shows context, cache hits, tokens, effort, and estimated cost | Context and usage depend on the model and client | Context and usage depend on the model and client |
+| Parallel work | Background CLI children; explicit worktree coordination | Subagents, background sessions, agent teams, and worktrees, among other options | Subagents and worktrees in supported clients |
+| Safety | `auto` approvals by default; the Node.js CLI defaults to `workspace-write` without command network access, standalone to `danger-full-access` with host and network access | Configurable approvals, filesystem sandbox, and network rules | Local CLI/IDE default to workspace sandboxing without command network access; cloud settings are separate |
+| Runtime ownership | MIT-licensed runtime with a modifiable DeepSeek adapter | Proprietary product runtime; Anthropic publishes its sandbox runtime separately | Open-source CLI alongside other OpenAI product surfaces |
 | Extensibility | `AGENTS.md`, `CLAUDE.md`, Skills, hooks, MCP, JSONL, RPC | Project instructions, skills, hooks, MCP, plugins | `AGENTS.md`, skills, hooks, MCP, plugins, SDK, app server |
-| Product maturity | Early project; thin local VS Code integration | Mature CLI, IDE, desktop, multimodal, and team workflows | Mature CLI, IDE, desktop, cloud, multimodal, and automation workflows |
+| Use and deployment | CLI, local VS Code integration, self-hosted Web and REST/SSE, WeCom/WeChat, and scheduled tasks | CLI, IDE, desktop, and browser | CLI, IDE, desktop, Web, and managed cloud |
+
+Provider compatibility does not imply feature parity across clients or models.
 
 ## Where DSCode is differentiated
 
-### 1. A DeepSeek-specific Responses runtime
+### 1. DeepSeek Responses adaptation
 
-`packages/core/src/deepseek.ts` removes unsupported OpenAI payload fields and preserves supported
-reasoning and sampling controls. Pi handles tool serialization, using ordinary function tools for
-DeepSeek. Local tree-shaped JSONL sessions own the replay of stateless messages, reasoning items,
-and tool results.
+DSCode adapts DeepSeek requests on top of Pi's Responses implementation and replays the context the
+model needs from local JSONL sessions. Official DeepSeek Flash Responses requests can reuse image
+`file_id` references through the Files API instead of resending the bytes each time. This describes
+DSCode's integration, not an exclusive ability to use DeepSeek.
 
 ### 2. Cache and cost visibility
 
-DeepSeek's disk prefix cache makes repeated prefixes cheaper and reports cache-hit tokens. DSCode models
-the cache-read price directly and exposes current cache, token, reasoning, and cost information through
-`/status`. We avoid hard-coding price claims here because provider pricing changes; use the official
+`/status` separates cache hits from uncached input. Its cost estimate uses fixed rates from model
+metadata, not live or time-of-day pricing. For actual rates, see the
 [DeepSeek pricing page](https://api-docs.deepseek.com/quick_start/pricing/).
 
 ### 3. Background CLI children
 
-The parent launches ordinary DSCode children through `exec_command` and collects results
-with `write_stdin`. Children have independent model, effort, and permission settings and
-can edit, test, and run ordinary commands. Managed child depth is limited to one level,
-matching the original `delegate`; children cannot launch further DSCode children.
-Print mode supports disposable tasks;
-RPC supports follow-up interaction and explicit approval responses. Worktree isolation
-is chosen explicitly by the parent; there are no built-in roles or agent task queues.
+The parent launches DSCode children through `exec_command` and collects results with `write_stdin`.
+Children can edit and test using their own model, effort, and permissions; the parent's approval
+rules still apply to launch. Managed children are limited to one level and share the workspace by
+default. Choose a worktree explicitly for isolation, or use RPC for follow-ups and approvals.
+See the [CLI reference](CLI_REFERENCE.md#background-cli-children).
 
 ### 4. Local, inspectable control
 
-DSCode keeps sessions locally, uses an OS-enforced command sandbox, blocks command network by default,
-strips model-provider API keys from shell-command environments, and creates a durable checkpoint after every
-successful patch. Conflict-safe `/undo` refuses to overwrite files changed after the checkpoint.
+DSCode saves sessions locally by default and strips model-provider API keys from ordinary command
+environments. `apply_patch` creates durable checkpoints for successful patches, and `/undo` refuses
+to overwrite later changes by default. Approvals and sandboxing are separate; see the
+[CLI reference](CLI_REFERENCE.md#configuration-and-permissions) for distribution defaults and overrides.
 
-### 5. A small, forkable runtime
+### 5. A shared, self-hostable runtime
 
-The project is MIT-licensed and keeps provider-specific behavior in a focused adapter. Teams can inspect
-and modify prompts, permissions, tools, sessions, MCP, hooks, and sandbox behavior without depending on a
-hosted control plane.
+The CLI, Web UI, and [REST/SSE interface](../packages/http-adapter/README.md) share the same Core
+runtime. You can hand off a TUI conversation to a browser or [self-host the Web server](../packages/web-ui/README.md)
+with WeCom, WeChat, and scheduled tasks. These features do not require a DSCode-hosted control plane,
+but inference requests still go to the configured provider.
 
 ## What we do not claim
 
@@ -79,8 +78,7 @@ time, cost, safety, unrelated diffs, and human intervention—not a feature chec
 
 ## Official references
 
-- [DeepSeek V4 release](https://api-docs.deepseek.com/news/news260424/)
-- [DeepSeek models and pricing](https://api-docs.deepseek.com/quick_start/pricing/)
+- [DeepSeek image inputs](https://api-docs.deepseek.com/guides/vision)
 - [Claude Code parallel agents](https://code.claude.com/docs/en/agents)
 - [Claude Code subagents and worktrees](https://code.claude.com/docs/en/sub-agents)
 - [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing)
