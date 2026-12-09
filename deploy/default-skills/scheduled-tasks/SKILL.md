@@ -11,18 +11,20 @@ Manage the current workspace's `.dscode/schedules.yaml`. Treat
 ## Resolve the request
 
 - Ask only when the time, task instructions, or delivery scope is materially ambiguous.
-- A request received through Web UI must use `delivery: session`; the result should be available in the
-  Web UI later.
+- A request received through TUI or Web UI must use `delivery: session`.
 - A request whose current prompt begins with `[IM message: group=` or `[IM message: direct=` must use
   `delivery: source`; the result should be delivered in the current conversation. The current IM
   conversation is the only source target;
   do not offer a target picker or accept a user-supplied alias/address.
-- Read `schedules.status.json` for the Server timezone and source-delivery availability. Convert the
+- Read `schedules.status.json` for the scheduler timezone and source-delivery availability. Convert the
   user's time into that timezone and confirm it naturally; do not teach or display Cron syntax to
   ordinary users. Never read, copy, invent, or write `sourceAlias`; Scheduler owns that binding.
+  If the first TUI task has no status file yet, use `TZ` or `Asia/Shanghai` if unset. Verify the
+  timezone after editing.
 - If a source task is reported as `pending` or `unavailable`, keep the task definition but do not claim
   that source binding was accepted. The task may still execute when a persisted binding is available;
-  an unavailable occurrence remains visible in Web UI and is not queued or re-routed.
+  an unavailable occurrence remains visible in Web UI and is not queued or re-routed. TUI does not
+  execute `source` tasks or change their bindings.
 
 ## Edit the source of truth
 
@@ -63,7 +65,8 @@ Required invariants:
   response. Do not put credentials or secrets in a task.
 - Never create more than 100 tasks or a prompt larger than 32 KiB.
 
-Use `apply_patch` for the edit. Pausing sets `enabled: false`; resuming sets it to true only after
+Use `apply_patch` for the edit. On the first TUI edit, DSCode may ask the user to trust the workspace.
+Pausing sets `enabled: false`; resuming sets it to true only after
 checking that the schedule still has a future occurrence. Delete only when the user asks to delete.
 
 ## Verify before confirming
@@ -76,7 +79,10 @@ file is missing, stale, or reports the scheduler as non-operational, do not clai
 created successfully.
 
 Confirm with the actual natural-language time or recurrence and naturally explain where the result will
-appear. For a session task, say it will be available in this chat (for example, “到时你在这个聊天里
-就能看到结果”); for a source task, say it will be delivered in the current conversation (for example,
-“到时我会在这里提醒你”). Do not include the internal ID, Cron pattern, alias, run metadata, or
-status-file details in an ordinary confirmation.
+appear. For a session task, the result appears in the chat active when it runs
+(for example, “到时你在聊天里就能看到结果”). For a source task, say it will be delivered
+in the current conversation (for example, “到时我会在这里提醒你”). Do not include the internal ID,
+Cron pattern, alias, run metadata, or status-file details in an ordinary confirmation.
+
+When confirming the user's first task in an interactive CLI, or when the user asks about closing
+DSCode, explain that the CLI must be running when the task is due and missed runs are not replayed.

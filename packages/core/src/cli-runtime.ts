@@ -18,6 +18,9 @@ import { getDSCodeThemePaths } from "./themes.ts";
 import { createTerminalResume } from "./terminal-resume.ts";
 import { DSCODE_VERSION } from "./version.ts";
 import { WebContinuationController, type WebContinuationFactory } from "./web-continuation.ts";
+import { InteractiveScheduler } from "./interactive-scheduler.ts";
+import { installTuiScheduledTurns } from "./tui-scheduled-turns.ts";
+import type { WorkspaceSchedulerFactory } from "./session-port.ts";
 import {
   parseWindowsSandboxLifecycleCommand,
   runWindowsSandboxLifecycle,
@@ -27,6 +30,7 @@ export interface DSCodeCliOptions {
   /** Handle distribution-specific commands after the CLI home override is applied. */
   handleCommand?: (args: readonly string[]) => boolean | Promise<boolean>;
   startWebContinuation?: WebContinuationFactory;
+  openWorkspaceScheduler?: WorkspaceSchedulerFactory;
 }
 
 /** Use Pi's workspace and branch selection rather than guessing from files in the shared sessions directory. */
@@ -97,17 +101,27 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
   await installDSCodeCredentialStore();
 
   const { main } = await import("@earendil-works/pi-coding-agent");
-  const webContinuation = cliOptions.startWebContinuation ? new WebContinuationController(cliOptions.startWebContinuation) : undefined;
+  const schedules = cliOptions.openWorkspaceScheduler
+    ? new InteractiveScheduler(cliOptions.openWorkspaceScheduler, parsePiArgs(parsed.piArgs).projectTrustOverride)
+    : undefined;
+  const scheduledTurns = schedules ? installTuiScheduledTurns() : undefined;
+  const webContinuation = cliOptions.startWebContinuation ? new WebContinuationController(cliOptions.startWebContinuation, schedules) : undefined;
   try {
     await main([...getDSCodeThemePaths().flatMap((themePath) => ["--theme", themePath]), ...parsed.piArgs], {
       extensionFactories: [...await createDSCodePiBuiltins(parsed.options), createDSCodeExtension(parsed.options, {
         ...(terminalResume ? { terminalResume } : {}),
         ...(webContinuation ? { webContinuation } : {}),
+        ...(schedules ? { schedules } : {}),
+        ...(scheduledTurns ? { getTuiScheduledTurns: scheduledTurns.get } : {}),
       })],
     });
   } finally {
     terminalResume?.stop(false);
-    await webContinuation?.close();
+    try { await schedules?.close(); }
+    finally {
+      scheduledTurns?.restore();
+      await webContinuation?.close();
+    }
   }
 }
 

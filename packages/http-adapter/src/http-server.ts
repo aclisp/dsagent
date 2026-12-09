@@ -81,6 +81,7 @@ export interface HttpSessionControl {
   openAdmission(): void;
   closeAdmission(): void;
   prepareTakeback(workspaceId: string): SessionHandoff;
+  suspendForTakeback(workspaceId: string): SessionHandoff;
 }
 
 export interface HttpAdapter {
@@ -255,6 +256,9 @@ export function createHttpAdapter(
   const turnStartedListeners = new Set<SessionPortTurnStartedListener>();
   let closing = false;
   let accepting = !options.deferAdmission;
+  let admissionGeneration = 0;
+  const unavailable = () => closing || !accepting;
+  const admissionError = () => ({ error: closing ? "server_closing" : "server_starting" });
 
   const getSession = (sessionId: string): SessionController | undefined =>
     sessions.get(sessionId);
@@ -415,16 +419,20 @@ export function createHttpAdapter(
 
   const sessionPort: SessionPort = {
     async activate(workspaceId) {
+      if (unavailable()) throw new Error("HTTP adapter is not accepting requests");
       const controller = await activateWorkspace(workspaceId);
       return { sessionId: controller.id };
     },
     async submitTurn(workspaceId, message, context) {
-      if (closing || !accepting) throw new Error("HTTP adapter is not accepting requests");
+      if (unavailable()) throw new Error("HTTP adapter is not accepting requests");
       if (message.trim().length === 0) {
         throw new Error("Turn message must not be blank");
       }
+      const generation = admissionGeneration;
       const controller = await activateWorkspace(workspaceId);
-      if (closing || !accepting) throw new Error("HTTP adapter is not accepting requests");
+      if (unavailable() || generation !== admissionGeneration) {
+        throw new Error("HTTP adapter is not accepting requests");
+      }
       const turn = controller.startTurn(message, undefined, context);
       if (!turn) return { status: "busy" };
       publishTurnStarted({
@@ -445,8 +453,18 @@ export function createHttpAdapter(
     },
   };
 
-  // All admission checks and prepareTakeback's state change run synchronously on
-  // the event loop. Requests already admitted are represented by the sets/turns.
+  // Capture and suspend in the same tick. Requests already admitted are
+  // represented by the sets/turns; suspension can be rolled back on cancellation.
+  const suspendForTakeback = (workspaceId: string): SessionHandoff => {
+    if (unavailable()) throw new Error("HTTP adapter is not accepting requests");
+    if (activatingWorkspaces.size || disposingSessions.size) {
+      throw new Error("Finish the Web session change before running /tui.");
+    }
+    const handoff = getWorkspaceSession(workspaceId)?.prepareTakeback() ?? { position: null };
+    accepting = false;
+    admissionGeneration++;
+    return handoff;
+  };
   options.onSessionControl?.({
     closeAdmission() { closing = true; },
     openAdmission() {
@@ -461,20 +479,16 @@ export function createHttpAdapter(
         ? { type: "resume", id: position.sessionId, position }
         : freshSession(randomUUID(), options.newSessionName));
     },
+    suspendForTakeback,
     prepareTakeback(workspaceId) {
-      if (closing) throw new Error("HTTP adapter is closing");
-      if (activatingWorkspaces.size || disposingSessions.size) {
-        throw new Error("Finish the Web session change before running /tui.");
-      }
-      const controller = getWorkspaceSession(workspaceId);
-      const handoff = controller?.prepareTakeback() ?? { position: null };
+      const handoff = suspendForTakeback(workspaceId);
       closing = true;
       return handoff;
     },
   });
 
   server.addHook("onRequest", async (request, reply) => {
-    if (closing || !accepting) return reply.code(503).send({ error: closing ? "server_closing" : "server_starting" });
+    if (unavailable()) return reply.code(503).send(admissionError());
   });
 
   server.get("/health", async () => ({ status: "ok" }));
@@ -528,7 +542,7 @@ export function createHttpAdapter(
       },
     },
     async (request, reply) => {
-      if (closing) return reply.code(503).send({ error: "server_closing" });
+      if (unavailable()) return reply.code(503).send(admissionError());
       const { workspaceId, resumeSessionId } = request.body;
       if (
         workspaceId.trim().length === 0 ||
@@ -613,7 +627,7 @@ export function createHttpAdapter(
   server.delete<{ Params: SessionParams }>(
     "/v1/sessions/:sessionId",
     async (request, reply) => {
-      if (closing) return reply.code(503).send({ error: "server_closing" });
+      if (unavailable()) return reply.code(503).send(admissionError());
       const controller =
         getSession(request.params.sessionId) ??
         disposingSessions.get(request.params.sessionId);
@@ -645,7 +659,7 @@ export function createHttpAdapter(
   server.get<{ Params: SessionParams }>(
     "/v1/sessions/:sessionId/events",
     async (request, reply) => {
-      if (closing) return reply.code(503).send({ error: "server_closing" });
+      if (unavailable()) return reply.code(503).send(admissionError());
       const controller = getSession(request.params.sessionId);
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });
@@ -658,7 +672,7 @@ export function createHttpAdapter(
     "/v1/sessions/:sessionId/turns",
     { schema: { body: turnBodySchema } },
     async (request, reply) => {
-      if (closing) return reply.code(503).send({ error: "server_closing" });
+      if (unavailable()) return reply.code(503).send(admissionError());
       const controller = getSession(request.params.sessionId);
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });
@@ -688,6 +702,7 @@ export function createHttpAdapter(
       },
     },
     async (request, reply) => {
+      if (unavailable()) return reply.code(503).send(admissionError());
       const controller = getSession(request.params.sessionId);
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });
@@ -718,6 +733,7 @@ export function createHttpAdapter(
   server.post<{ Params: TurnParams }>(
     "/v1/sessions/:sessionId/turns/:turnId/abort",
     async (request, reply) => {
+      if (unavailable()) return reply.code(503).send(admissionError());
       const controller = getSession(request.params.sessionId);
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });

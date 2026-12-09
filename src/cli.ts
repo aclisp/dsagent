@@ -16,4 +16,8 @@ void runDSCodeProcess(process.argv.slice(2), {
     const { startWebContinuation } = await import("./web-continuation.ts");
     return startWebContinuation(options);
   },
+  openWorkspaceScheduler: async options => {
+    const { openWorkspaceScheduler } = await import("../packages/web-ui/dist/workspace-scheduler.js");
+    return openWorkspaceScheduler(options);
+  },
 });

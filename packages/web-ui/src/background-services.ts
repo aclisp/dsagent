@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createConversationAliasRegistry, type ChatProvider } from "@aclisp/dsagent-chat-client";
 import type { SessionPort } from "@aclisp/dsagent-http-adapter";
+import type { ScheduleTarget, WorkspaceScheduler } from "@aclisp/dsagent-core/session-runtime";
 import { acquireBackgroundResources } from "./background-resources.ts";
 import { bindWebUiChatProvider, type WebUiChatProviderBinding } from "./chat-provider.ts";
 import { createTaskScheduler, type ScheduledSourceDeliveryPort, type TaskScheduler, type TaskSchedulerLogger } from "./task-scheduler.ts";
@@ -8,6 +9,8 @@ import { createTaskScheduler, type ScheduledSourceDeliveryPort, type TaskSchedul
 export interface WebBackgroundServices {
   /** Synchronous commit: only called after the intended Session is restored. */
   start(): void;
+  suspend(): void;
+  resume(): void;
   status(): string;
   close(): Promise<void>;
 }
@@ -26,6 +29,7 @@ export async function prepareBackgroundServices(options: {
   workspacePath: string;
   sessionPort: SessionPort;
   providers: readonly ChatProvider[];
+  sharedScheduler?: WorkspaceScheduler | null;
   timezone: string;
   strict: boolean;
   logger: TaskSchedulerLogger;
@@ -41,6 +45,7 @@ export async function prepareBackgroundServices(options: {
   let prepared = false;
   let ownershipLost: Error | undefined;
   let closing: Promise<void> | undefined;
+  let pause: { promise: Promise<boolean>; release(allowed: boolean): void } | undefined;
   const checkOwnership = () => { if (ownershipLost) throw ownershipLost; };
   const latest = new Map<string, string>();
   const changed = (id: string, status: string) => {
@@ -63,9 +68,9 @@ export async function prepareBackgroundServices(options: {
     }
   };
   const close = (): Promise<void> => closing ??= (async () => {
-    const results = await Promise.allSettled([
-      scheduler?.dispose(), ...entries.map(entry => closeEntry(entry)),
-    ]);
+    const disposal = [scheduler?.dispose(), ...entries.map(entry => closeEntry(entry))];
+    pause?.release(false);
+    const results = await Promise.allSettled(disposal);
     try {
       for (const result of results) if (result.status === "rejected") {
         options.logger.error({}, "Background service cleanup failed");
@@ -77,7 +82,7 @@ export async function prepareBackgroundServices(options: {
   })();
   try {
     release = await acquireBackgroundResources({
-      workspace: options.workspacePath,
+      ...(options.sharedScheduler === undefined ? { workspace: options.workspacePath } : {}),
       accounts: options.providers.flatMap(provider => provider.resourceKey
         ? [{ key: provider.resourceKey, label: `${provider.providerId} account` }] : []),
       ...(options.coordinationDirectory ? { directory: options.coordinationDirectory } : {}),
@@ -99,7 +104,8 @@ export async function prepareBackgroundServices(options: {
       try {
         entry.binding = bindWebUiChatProvider({
           workspaceId: options.workspaceId, sessionPort: options.sessionPort,
-          provider, conversationRegistry: registry, waitForAdmission: () => admission,
+          provider, conversationRegistry: registry,
+          waitForAdmission: async () => await admission && (await pause?.promise ?? true),
         });
         if (provider.subscribeStatus) entry.unsubscribeStatus = provider.subscribeStatus(status => changed(provider.providerId, status));
         if (provider.prepare) entry.activate = await provider.prepare();
@@ -126,13 +132,19 @@ export async function prepareBackgroundServices(options: {
         catch { return "failed"; }
       },
     };
-    scheduler = await createTaskScheduler({
-      workspaceId: options.workspaceId, workspacePath: options.workspacePath,
-      sessionPort: options.sessionPort, timezone: options.timezone, logger: options.logger,
-      startPaused: true, strictInitialConfig: options.strict,
-      onStatusChange: () => { if (scheduler) changed("scheduler", scheduler.getStatus()); },
+    if (options.sharedScheduler === undefined) {
+      scheduler = await createTaskScheduler({
+        workspaceId: options.workspaceId, workspacePath: options.workspacePath,
+        sessionPort: options.sessionPort, timezone: options.timezone, logger: options.logger,
+        startPaused: true, strictInitialConfig: options.strict,
+        onStatusChange: () => { if (scheduler) changed("scheduler", scheduler.getStatus()); },
+        ...(active.length ? { sourceDelivery } : {}),
+      });
+    }
+    const target: ScheduleTarget = {
+      kind: "web", workspaceId: options.workspaceId, port: options.sessionPort,
       ...(active.length ? { sourceDelivery } : {}),
-    });
+    };
     checkOwnership();
     prepared = true;
     return {
@@ -140,13 +152,28 @@ export async function prepareBackgroundServices(options: {
         checkOwnership();
         if (closing) throw new Error("Background services are closing");
         if (started) return;
-        scheduler!.start();
+        scheduler?.start();
         for (const entry of active) entry.activate?.();
+        options.sharedScheduler?.setTarget(target);
         started = true;
         for (const entry of active) entry.admit(true);
       },
+      suspend() {
+        if (pause) return;
+        let release!: (allowed: boolean) => void;
+        const promise = new Promise<boolean>(resolve => { release = resolve; });
+        pause = { promise, release };
+        options.sharedScheduler?.setTarget(undefined);
+      },
+      resume() {
+        checkOwnership();
+        if (closing) throw new Error("Background services are closing");
+        options.sharedScheduler?.setTarget(target);
+        pause?.release(true);
+        pause = undefined;
+      },
       status: () => [
-        `Scheduler: ${scheduler!.getStatus()}`,
+        `Scheduler: ${scheduler?.getStatus() ?? options.sharedScheduler?.status() ?? "unavailable"}`,
         ...entries.map(entry => `${entry.provider.providerId}: ${entry.failed ? latest.get(entry.provider.providerId) : entry.provider.getStatus?.() ?? "initialized"}`),
         ...(entries.length ? [] : ["IM: not configured"]),
       ].join("\n"),

@@ -41,6 +41,8 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
   const workspace = path.join(root, "workspace");
   await mkdir(home);
   await mkdir(workspace);
+  await mkdir(path.join(workspace, ".dscode"));
+  await writeFile(path.join(workspace, ".dscode/schedules.yaml"), "version: 1\ntasks: []\n");
   await writeFile(path.join(home, "settings.json"), JSON.stringify({ cacheWarming: "off" }));
   const wechatDirectory = path.join(home, "channels/wechat");
   await mkdir(wechatDirectory, { recursive: true });
@@ -69,6 +71,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     ["这份草稿可以发了", "dscode-artifact publish"],
     ["ARTIFACT_SECOND_PREVIEW", "dscode-artifact preview public-example index.html"],
     ["ARTIFACT_SCHEDULED_PUBLISH", "dscode-artifact publish"],
+    ["TUI_SCHEDULED_APPROVAL_FIXTURE", "printf scheduled-approval-fixture"],
   ];
   const provider = http.createServer(async (request, response) => {
     const chunks = [];
@@ -178,7 +181,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     const legacyWorkspaceId = "a".repeat(32);
     await writeFile(path.join(home, "config.json"), JSON.stringify({ cli_auth_credentials_store: "file", sentinel: "preserve",
       web: { port: globalPort, workspaceIds: { [localWorkspace]: legacyWorkspaceId } } }));
-    const tuiArgs = [...args, "--provider", "deepseek", "--model", "deepseek-flash", "--thinking", "low", "--permission", "auto", "--sandbox", "read-only", "--network", "--no-mcp", "--no-approve", "--base-url", `http://127.0.0.1:${provider.address().port}`];
+    const tuiArgs = [...args, "--provider", "deepseek", "--model", "deepseek-flash", "--thinking", "low", "--permission", "auto", "--sandbox", "read-only", "--network", "--no-mcp", "--base-url", `http://127.0.0.1:${provider.address().port}`];
     let program = executable;
     let programArgs = tuiArgs;
     if (denyReadPaths.length && process.platform === "darwin") {
@@ -201,6 +204,12 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     child.stderr.on("data", chunk => { stderr += chunk; });
     const finished = new Promise(resolve => child.once("close", code => { exitCode = code; resolve(code); }));
     child.once("error", error => { stderr += error.message; });
+    await waitFor(() => output.includes("Trust this DSCode project?"), "project trust for a schedule-only workspace");
+    send("\r");
+    await waitFor(async () => {
+      try { return JSON.parse(await readFile(path.join(workspace, ".dscode/schedules.status.json"), "utf8")).operational; }
+      catch (error) { if (error.code === "ENOENT") return false; throw error; }
+    }, "trusted TUI scheduler readiness");
     await waitFor(() => output.includes("DeepSeek Flash"), "TUI readiness");
     await command("/effort high", "Thinking effort: high");
     await command("/permissions ask", "Permission mode: ask");
@@ -208,7 +217,8 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     await command("TUI_BEFORE_HANDOFF", "handoff reply 1");
     await command("/name Handoff & Review", "Session name set: Handoff & Review");
     assert.equal(requests[0].model, "deepseek-v4-pro");
-    assert.doesNotMatch(JSON.stringify(requests[0]), /<name>scheduled-tasks<\/name>/);
+    assert.match(JSON.stringify(requests[0]), /<name>scheduled-tasks<\/name>/);
+    assert.doesNotMatch(JSON.stringify(requests[0]), /Manage the current workspace's/);
     const completionStart = output.length;
     send("/web");
     await waitFor(() => output.slice(completionStart).includes("Space shows options"), "Web command hint");
@@ -304,6 +314,17 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     await command("TUI_AFTER_CLEAR", "handoff reply 4");
     assert.doesNotMatch(JSON.stringify(requests[3].input), /WEB_CONTINUED|TUI_BEFORE_HANDOFF/);
     assert.equal(requests[3].reasoning.effort, "max");
+    const scheduleDirectory = path.join(workspace, ".dscode");
+    const firstScheduled = requests.length;
+    await writeFile(path.join(scheduleDirectory, "schedules.yaml"), `version: 1\ntasks:\n  - id: tui-scheduled\n    enabled: true\n    type: once\n    at: "${new Date(Date.now() + 1500).toISOString()}"\n    delivery: session\n    prompt: TUI_SCHEDULED_APPROVAL_FIXTURE\n`);
+    await waitFor(async () => {
+      const state = JSON.parse(await readFile(path.join(scheduleDirectory, "schedules.status.json"), "utf8"));
+      const run = state.tasks.find(task => task.id === "tui-scheduled")?.lastRun;
+      return run?.status === "completed" && run.warnings?.some(warning => warning.includes("Allow exec_command?"));
+    }, "TUI scheduled turn completing without interactive approval");
+    assert.equal(requests.length, firstScheduled + 2);
+    assert.match(JSON.stringify(requests[firstScheduled].input), /TUI_AFTER_CLEAR/);
+    assert.match(JSON.stringify(requests.at(-1).input), /Denied by user/);
     const preferences = JSON.parse(await readFile(path.join(home, "config.json"), "utf8"));
     assert.deepEqual(preferences, { cli_auth_credentials_store: "file", sentinel: "preserve",
       web: { port: globalPort, workspaces: { [localWorkspace]: { id: workspaceId, port } } } });
@@ -321,7 +342,6 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     assert.notEqual(id, cleared.id);
     assert.match(JSON.stringify(await history()), /TUI_AFTER_CLEAR/);
     assert.doesNotMatch(JSON.stringify(await history()), /TUI_BEFORE_HANDOFF|WEB_CONTINUED/);
-    const scheduleDirectory = path.join(workspace, ".dscode");
     const beforeScheduled = requests.length;
     await writeFile(path.join(scheduleDirectory, "schedules.yaml"), `version: 1\ntasks:\n  - id: handoff-scheduled\n    enabled: true\n    type: once\n    at: "${new Date(Date.now() + 1500).toISOString()}"\n    delivery: session\n    prompt: WEB_SCHEDULED_FIXTURE\n`);
     await waitFor(async () => {

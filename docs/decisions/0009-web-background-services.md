@@ -4,6 +4,7 @@
 - Date: 2026-11-10
 - Supersedes the browser-only producer policy in ADR-0007, section 5
 - Related: [ADR-0007](0007-tui-web-session-handoff.md), [ADR-0008](0008-wechat-channel.md)
+- CLI scheduler ownership and takeback updated by [ADR-0014](0014-interactive-scheduler-handoff.md).
 
 ## Scope
 

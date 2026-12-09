@@ -6,3 +6,4 @@ export { getDSCodeHome, getDSCodeSessionsDir, initializeDSCodeHome } from "./hom
 export { parseRuntimeArgs, type DSCodeRuntimeOptions } from "./runtime-options.ts";
 export { getSessionPosition, loadSessionPosition, type DSCodeSessionRuntime, type SessionPosition } from "./session-handoff.ts";
 export { webOrigin, type StartWebContinuationOptions, type WebContinuationService } from "./web-continuation.ts";
+export type * from "./session-port.ts";

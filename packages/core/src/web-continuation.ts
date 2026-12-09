@@ -3,6 +3,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { getWebWorkspaceSettings, saveWebWorkspaceSettings } from "./settings.ts";
 import { loadSessionPosition, type DSCodeSessionRuntime, type SessionHandoff, type SessionPosition } from "./session-handoff.ts";
 import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
+import type { InteractiveScheduler } from "./interactive-scheduler.ts";
+import type { WorkspaceScheduler } from "./session-port.ts";
+import type { TuiScheduledTurns } from "./tui-scheduled-turns.ts";
 
 export interface WebPreferences {
   host: string;
@@ -17,6 +20,8 @@ export interface WebContinuationService {
   status?(): string;
   /** Synchronously close request admission and check all runtime/job state. */
   prepareTakeback(): SessionHandoff;
+  suspendForTakeback?(): SessionHandoff;
+  resumeAfterTakeback?(): void;
   close(): Promise<void>;
 }
 
@@ -27,6 +32,7 @@ export interface StartWebContinuationOptions {
   position: SessionPosition | null;
   sessionName?: string;
   sessionDir: string;
+  sharedScheduler?: WorkspaceScheduler | null;
   onStopped(error?: unknown): void;
   onNotice?(message: string): void;
 }
@@ -167,14 +173,17 @@ export class WebContinuationController {
   private current: { runtime: DSCodeSessionRuntime; ctx: ExtensionContext } | undefined;
   private transitioning = false;
   private readonly startService: WebContinuationFactory;
+  private readonly schedules: InteractiveScheduler | undefined;
 
-  constructor(startService: WebContinuationFactory) {
+  constructor(startService: WebContinuationFactory, schedules?: InteractiveScheduler) {
     this.startService = startService;
+    this.schedules = schedules;
   }
 
-  attach(runtime: DSCodeSessionRuntime, ctx: ExtensionContext): void {
+  attach(runtime: DSCodeSessionRuntime, ctx: ExtensionContext, turns?: TuiScheduledTurns): Promise<void> | void {
     this.current = { runtime, ctx };
     this.remind();
+    if (turns) return this.schedules?.attach(ctx, turns, !this.service && !this.transitioning);
   }
 
   detach(): void {
@@ -211,6 +220,7 @@ export class WebContinuationController {
             return;
           }
           this.transitioning = true;
+          let routingSuspended = false;
           try {
             const runtime = this.current!.runtime;
             runtime.assertIdle();
@@ -220,12 +230,20 @@ export class WebContinuationController {
             const { global, workspace, id, needsMigration } = getWebWorkspaceSettings(runtimeOptions.cwd);
             const network = resolveWebPreferences({ ...global, ...workspace }, overrides);
             const workspaceId = id ?? randomBytes(24).toString("base64url");
+            if (this.schedules) {
+              await this.schedules.prepareEdit();
+              runtime.assertIdle();
+              this.schedules.suspend();
+              routingSuspended = true;
+            }
             let service: WebContinuationService | undefined;
             service = await this.startService({
               workspaceId, network, position, runtimeOptions, sessionDir: runtime.sessionDir,
+              ...(this.schedules ? { sharedScheduler: this.schedules.sharedFor(runtimeOptions.cwd) } : {}),
               ...(sessionName ? { sessionName } : {}),
               onStopped: (error) => {
                 if (this.service !== service) return;
+                this.schedules?.suspend();
                 this.service = undefined;
                 this.network = undefined;
                 this.workspace = undefined;
@@ -236,12 +254,16 @@ export class WebContinuationController {
             });
             try {
               runtime.assertIdle();
+              if (this.current?.runtime !== runtime || !samePosition(position, runtime.getPosition())) {
+                throw new Error("The TUI conversation changed while starting Web. Retry /web.");
+              }
               service.activate?.();
             } catch (error) {
               await service.close();
               throw error;
             }
             this.service = service;
+            routingSuspended = false;
             this.network = network;
             this.workspace = runtimeOptions.cwd;
             this.remind();
@@ -255,6 +277,7 @@ export class WebContinuationController {
             }
           } finally {
             this.transitioning = false;
+            if (routingSuspended) await this.schedules?.resumeTui();
           }
         } catch (error) {
           this.notify(errorMessage(error), "error");
@@ -267,6 +290,7 @@ export class WebContinuationController {
       handler: async (args, ctx) => {
         if (ctx.mode !== "tui") return;
         let replacing = false;
+        let resumeWeb: (() => void) | undefined;
         try {
           if (args.trim()) throw new Error("Usage: /tui");
           if (this.transitioning) throw new Error("A Web handoff is already in progress.");
@@ -277,10 +301,13 @@ export class WebContinuationController {
             throw new Error(`Return the TUI to ${this.workspace} before running /tui. Use /resume to select a session in that workspace.`);
           }
           // No await between the Web idle check and closing admission.
-          const { position, sessionName } = this.service.prepareTakeback();
+          const service = this.service;
+          const reversible = service.suspendForTakeback !== undefined && service.resumeAfterTakeback !== undefined;
+          const { position, sessionName } = reversible ? service.suspendForTakeback!() : service.prepareTakeback();
+          if (reversible) resumeWeb = () => { if (this.service === service) service.resumeAfterTakeback!(); };
           this.transitioning = true;
           try {
-            await this.close();
+            if (!reversible) await this.close();
             Object.assign(baseOptions, options);
             replacing = true;
             const controller = this;
@@ -291,17 +318,29 @@ export class WebContinuationController {
                   else if (sessionName) manager.appendSessionInfo(sessionName);
                 },
               } : {}),
-              withSession: async (fresh) => {
+              withSession: async () => {
                 await controller.current!.runtime.restoreOptions(options);
                 controller.remind();
-                fresh.ui.notify("Web stopped. Conversation resumed in the TUI.", "info");
               },
             });
-            if (result.cancelled) controller.notify("Web stopped. TUI resumption was cancelled; use /resume to recover saved work.", "warning");
+            if (result.cancelled) {
+              const reopen = resumeWeb;
+              resumeWeb = undefined;
+              reopen?.();
+              controller.notify(reversible ? "TUI resumption was cancelled; Web is still running."
+                : "Web stopped. TUI resumption was cancelled; use /resume to recover saved work.", "warning");
+              return;
+            }
+            resumeWeb = undefined;
+            await this.schedules?.resumeTui();
+            if (reversible) await this.close();
+            controller.notify("Web stopped. Conversation resumed in the TUI.");
           } finally {
             this.transitioning = false;
           }
         } catch (error) {
+          try { resumeWeb?.(); }
+          catch (reopenError) { this.notify(`Could not reopen Web: ${errorMessage(reopenError)}`, "error"); }
           // A failed replacement can invalidate the old command context.
           const message = `${errorMessage(error)}${replacing ? " Use /resume to recover saved work." : ""}`;
           this.notify(message, "error");
@@ -318,6 +357,10 @@ export class WebContinuationController {
     this.remind();
     await service?.close();
   }
+}
+
+function samePosition(a: SessionPosition | null, b: SessionPosition | null): boolean {
+  return a === b || (a !== null && b !== null && a.sessionId === b.sessionId && a.leafId === b.leafId && a.sessionFile === b.sessionFile);
 }
 
 function errorMessage(error: unknown): string {
