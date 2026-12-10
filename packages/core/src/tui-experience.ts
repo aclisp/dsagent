@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import {
   CustomEditor,
   type ExtensionAPI,
@@ -15,7 +14,6 @@ import {
   type EditorTheme,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { getDSCodeAuthPath } from "./auth.ts";
 import { brandBlue } from "./brand.ts";
 import type { PermissionMode } from "./config.ts";
 import { registerDSCodeExecutionFoldingShortcut } from "./execution-folding.ts";
@@ -30,7 +28,6 @@ import {
   routeDSCodeLogin,
   scopeLoginSuggestions,
 } from "./login-scope.ts";
-import { defaultModelForProvider } from "./providers.ts";
 import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
 import { DSCODE_VERSION } from "./version.ts";
 import { summarizeSessionUsage, type SessionUsageSummary } from "./status.ts";
@@ -50,7 +47,6 @@ export function registerCodingTui(
   let workingTimer: ReturnType<typeof setInterval> | undefined;
   let workingStartedAt = 0;
   let loginAutocompleteInstalled = false;
-  let providerLoginWatch: AbortController | undefined;
 
   const updateModelPresentation = (
     ctx: ExtensionContext,
@@ -107,8 +103,6 @@ export function registerCodingTui(
 
   pi.on("session_shutdown", () => {
     stopWorkingTimer();
-    providerLoginWatch?.abort();
-    providerLoginWatch = undefined;
     activeTui?.terminal.write(DEFAULT_CURSOR_STYLE);
     activeTui = undefined;
   });
@@ -275,41 +269,6 @@ export function registerCodingTui(
     });
     if (editor?.onSubmit) {
       const submit = editor.onSubmit;
-      const submitProviderLogin = (
-        providerId: (typeof LOGIN_PROVIDER_CHOICES)[number]["providerId"],
-      ): void => {
-        providerLoginWatch?.abort();
-        const loginWatch = new AbortController();
-        providerLoginWatch = loginWatch;
-        void (async () => {
-          try {
-            const previousAuthMtime = await getAuthFileMtime();
-            submit(`/login ${providerId}`);
-            const switched = await switchToProviderAfterLogin(
-              pi,
-              ctx,
-              providerId,
-              previousAuthMtime,
-              loginWatch.signal,
-            );
-            if (switched) {
-              ctx.ui.notify(
-                `Now using ${providerId}/${defaultModelForProvider(providerId)}.`,
-                "info",
-              );
-            }
-          } catch (error) {
-            if (!loginWatch.signal.aborted) {
-              ctx.ui.notify(
-                `Provider login failed: ${error instanceof Error ? error.message : String(error)}`,
-                "error",
-              );
-            }
-          } finally {
-            if (providerLoginWatch === loginWatch) providerLoginWatch = undefined;
-          }
-        })();
-      };
       editor.onSubmit = (text) => {
         const submittedText = editor?.expandImageAttachments(text) ?? text;
         editor?.clearImageAttachments();
@@ -332,7 +291,7 @@ export function registerCodingTui(
             .then((selected) => {
               const choice = LOGIN_PROVIDER_CHOICES.find((item) => item.label === selected);
               if (!choice) return;
-              submitProviderLogin(choice.providerId);
+              submit(`/login ${choice.providerId}`);
             })
             .catch((error) => {
               ctx.ui.notify(
@@ -340,10 +299,6 @@ export function registerCodingTui(
                 "error",
               );
             });
-          return;
-        }
-        if (route.action === "provider") {
-          submitProviderLogin(route.providerId);
           return;
         }
         submit(route.text);
@@ -370,57 +325,6 @@ export function highlightImageMarkers(
     highlighted = highlighted.replaceAll(marker, theme.fg("accent", marker));
   }
   return highlighted;
-}
-
-async function switchToProviderAfterLogin(
-  pi: ExtensionAPI,
-  ctx: ExtensionContext,
-  providerId: (typeof LOGIN_PROVIDER_CHOICES)[number]["providerId"],
-  previousAuthMtime: number | undefined,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const deadline = Date.now() + 10 * 60_000;
-  let credentialUpdated = false;
-  while (!signal.aborted && Date.now() < deadline) {
-    const authMtime = await getAuthFileMtime();
-    credentialUpdated =
-      authMtime !== undefined &&
-      (previousAuthMtime === undefined || authMtime !== previousAuthMtime);
-    if (credentialUpdated) {
-      const model = ctx.modelRegistry.find(providerId, defaultModelForProvider(providerId));
-      if (model && (await pi.setModel(model))) return true;
-    }
-    await waitForLoginPoll(signal);
-  }
-  return false;
-}
-
-async function getAuthFileMtime(): Promise<number | undefined> {
-  try {
-    return (await stat(getDSCodeAuthPath())).mtimeMs;
-  } catch {
-    return undefined;
-  }
-}
-
-function waitForLoginPoll(signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const finish = (): void => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    };
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      finish();
-    };
-    const timer = setTimeout(finish, 250);
-    timer.unref();
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 export function formatThinkingLabel(modelName?: string): string {

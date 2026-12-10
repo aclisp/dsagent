@@ -384,45 +384,62 @@ describe("DSCode Pi integration", () => {
     });
   }, 15_000);
 
-  it.skipIf(process.platform === "win32")("masks the API key in the interactive /login flow", async () => {
+  it.skipIf(process.platform === "win32").each(["file", "keyring"])("masks the API key and applies DSCode defaults after /login (%s)", async (mode) => {
     const key = "test-login-secret-not-for-display";
-    const terminal = ptyInvocation(process.execPath, [path.resolve("dist/bundle/cli.js"),
-      "--provider", "deepseek", "--model", "deepseek-flash", "--no-mcp", "--no-session", "--no-approve",
-    ]);
-    const child = spawn(terminal.command, terminal.args, {
-      cwd: root,
-      env: { ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: "file",
-        DEEPSEEK_API_KEY: "startup-only-key", PI_OFFLINE: "1", TERM: "xterm-256color" },
-    });
-    let output = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
-    child.on("error", (error) => { output += error.message; });
-    child.stdin.on("error", (error) => { output += error.message; });
-    const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
-    const send = (text: string) => child.stdin.write(`${JSON.stringify({ text })}\n`);
-    const screen = () => stripVTControlCharacters(output);
+    const keyringPath = path.join(root, "mock-keyring.json");
+    const authPath = path.join(root, "auth.json");
+    const start = () => spawnTui(process.execPath, ["--import", path.resolve("test/fixtures/keyring-preload.mjs"),
+      path.resolve("dist/bundle/cli.js"), "--no-mcp", "--no-session", "--no-approve",
+    ], root, { ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: mode,
+      DSCODE_TEST_KEYRING_FILE: keyringPath, PI_OFFLINE: "1", TERM: "xterm-256color" });
+    const tui = start();
+    const send = (text: string) => tui.child.stdin.write(`${JSON.stringify({ text })}\n`);
+    const screen = () => stripVTControlCharacters(tui.output());
+    const wait = (text: string) => vi.waitFor(() => expect(screen()).toContain(text), { timeout: 5_000 });
     try {
-      await vi.waitFor(() => expect(screen()).toContain("DeepSeek Flash"), { timeout: 5_000 });
-      send("/login deepseek\r");
-      await vi.waitFor(() => expect(screen()).toContain("Enter DeepSeek API key"), { timeout: 5_000 });
-      const beforeTyping = output.length;
+      await wait("No models available");
+      send("/login\r");
+      await wait("Select a model provider");
+      send("\r"); // DeepSeek is the first provider.
+      await wait("Enter DeepSeek API key");
+      const beforeTyping = tui.output().length;
       send(key);
       await vi.waitFor(() => {
-        const typed = stripVTControlCharacters(output.slice(beforeTyping));
+        const typed = stripVTControlCharacters(tui.output().slice(beforeTyping));
         expect(typed.includes(key) || /•{8,}/u.test(typed), "API key input was not rendered").toBe(true);
       }, { timeout: 3_000 });
       expect(screen()).not.toContain(key);
       send("\r");
-      await vi.waitFor(() => expect(screen()).toContain("Saved API key for DeepSeek"), { timeout: 5_000 });
-      expect(JSON.parse(await fs.readFile(path.join(root, "auth.json"), "utf8"))).toMatchObject({
-        deepseek: { type: "api_key", key },
+      await wait("Saved API key for DeepSeek");
+      send("/status\r");
+      await wait("DSCode status");
+      expect(screen().split("DSCode status").at(-1)).toContain("deepseek/deepseek-flash · max");
+      expect(JSON.parse(await fs.readFile(path.join(root, "settings.json"), "utf8"))).toMatchObject({
+        defaultProvider: "deepseek", defaultModel: "deepseek-flash",
       });
+      if (mode === "file") {
+        expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toMatchObject({ deepseek: { type: "api_key", key } });
+      } else {
+        expect(JSON.parse(await fs.readFile(keyringPath, "utf8"))).toMatchObject({ type: "api_key", key });
+        await expect(fs.stat(authPath)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      send("/quit\r");
+      expect((await tui.closed).exitCode).toBe(0);
     } finally {
-      child.stdin.end();
-      await closed;
+      tui.child.stdin.end();
+      await tui.closed;
     }
     expect(screen()).not.toContain(key);
+
+    const restarted = start();
+    try {
+      await vi.waitFor(() => expect(stripVTControlCharacters(restarted.output())).toContain("DeepSeek Flash · max effort"), { timeout: 5_000 });
+      restarted.child.stdin.write(`${JSON.stringify({ text: "/quit\r" })}\n`);
+      expect((await restarted.closed).exitCode).toBe(0);
+    } finally {
+      restarted.child.stdin.end();
+      await restarted.closed;
+    }
   }, 20_000);
 
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("authenticates model requests with the configured keyring (%s)", async (entry) => {

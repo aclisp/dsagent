@@ -7,6 +7,7 @@ import { installDSCodeCredentialStore } from "./credential-store.ts";
 import { installDSCodeExecutionFolding } from "./execution-folding.ts";
 import { createDSCodeExtension } from "./dscode-extension.ts";
 import { applyDSCodeAgentDirArg, initializeDSCodeHome } from "./home.ts";
+import { installDSCodeLoginDefaults } from "./pi-login-defaults.ts";
 import { installPiLoginSecretMask } from "./pi-login-mask.ts";
 import { installPiMarkdownCodeBlocks } from "./pi-markdown.ts";
 import { createDSCodePiBuiltins, installMcpCredentialGuard } from "./pi-builtins.ts";
@@ -79,6 +80,7 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
     await ensureFirstRunAuth({ providerId: parsed.options.providerId, piArgs: parsed.piArgs });
   }
   installPiLoginSecretMask();
+  installDSCodeLoginDefaults(parsed.options.effort);
   installPiMarkdownCodeBlocks();
   const terminalResume = createTerminalResume(resumeToken, parsed, agentDirectory);
   installDSCodeRuntimeBranding();
