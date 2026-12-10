@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ensureDSCodeStartupDefaults } from "../packages/core/src/startup-defaults.ts";
 
 const temporaryDirectories: string[] = [];
+const defaultModelSettings = { defaultProvider: "deepseek", defaultModel: "deepseek-flash" };
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true })));
@@ -16,11 +17,25 @@ describe("DSCode startup defaults", () => {
     temporaryDirectories.push(directory);
     await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toMatchObject({
-      defaultProvider: "deepseek",
-      defaultModel: "deepseek-flash",
+      ...defaultModelSettings,
       theme: "dscode-light/dscode-dark",
       fullscreenExitOutput: "resume-hint",
     });
+  });
+
+  it.each([
+    { settings: {}, expected: defaultModelSettings },
+    { settings: { defaultProvider: "openai" }, expected: { defaultProvider: "openai", defaultModel: "gpt-6.1-terra" } },
+    { settings: { defaultModel: "deepseek-v4-pro" }, expected: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },
+    { settings: { defaultProvider: "custom-provider" }, expected: { defaultProvider: "custom-provider", defaultModel: undefined } },
+  ])("fills missing model defaults without replacing $settings", async ({ settings, expected }) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
+    temporaryDirectories.push(directory);
+    const settingsPath = path.join(directory, "settings.json");
+    await fs.writeFile(settingsPath, JSON.stringify(settings));
+    await ensureDSCodeStartupDefaults(directory);
+    const { defaultProvider, defaultModel } = JSON.parse(await fs.readFile(settingsPath, "utf8"));
+    expect({ defaultProvider, defaultModel }).toEqual(expected);
   });
 
   it("preserves an explicit adaptive theme and leaves existing version markers alone", async () => {
@@ -53,6 +68,7 @@ describe("DSCode startup defaults", () => {
     await ensureDSCodeStartupDefaults(directory);
     const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
     expect(settings).toEqual({
+      ...defaultModelSettings,
       theme,
       quietStartup: true,
       collapseChangelog: true,
@@ -70,6 +86,7 @@ describe("DSCode startup defaults", () => {
     await fs.writeFile(path.join(directory, "settings.json"), '{"quietStartup":false}\n');
     await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
+      ...defaultModelSettings,
       quietStartup: false,
       collapseChangelog: true,
       showHardwareCursor: true,
@@ -85,6 +102,7 @@ describe("DSCode startup defaults", () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     const contents = `${JSON.stringify({
+      ...defaultModelSettings,
       theme: "light",
       quietStartup: true,
       collapseChangelog: false,
@@ -111,6 +129,7 @@ describe("DSCode startup defaults", () => {
     }));
     await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
+      ...defaultModelSettings,
       theme: "dscode-light/dscode-dark",
       quietStartup: false,
       collapseChangelog: true,
@@ -132,6 +151,7 @@ describe("DSCode startup defaults", () => {
     );
     await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
+      ...defaultModelSettings,
       theme: "catppuccin",
       quietStartup: true,
       collapseChangelog: true,

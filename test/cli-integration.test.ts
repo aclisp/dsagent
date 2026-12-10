@@ -646,9 +646,9 @@ describe("DSCode Pi integration", () => {
   }, 20_000);
 
   it.each([
-    { flag: "--continue", defaults: {} },
-    { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },
-  ])("uses the startup default without history, then restores the saved selection with $flag", async ({ flag, defaults }) => {
+    { flag: "--continue", defaults: {}, initialModel: "deepseek-flash" },
+    { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" }, initialModel: "deepseek-v4-pro" },
+  ])("uses the startup default without history, then restores the saved selection with $flag", async ({ flag, defaults, initialModel }) => {
     const selections: unknown[] = [];
     server = http.createServer(async (request, response) => {
       const chunks: Buffer[] = [];
@@ -673,7 +673,7 @@ describe("DSCode Pi integration", () => {
       expect(result.exitCode, result.stderr).toBe(0);
       if (selections.length === 1) {
         const { defaultProvider, defaultModel } = JSON.parse(await fs.readFile(settingsPath, "utf8"));
-        expect({ defaultProvider, defaultModel }).toEqual(defaults);
+        expect({ defaultProvider, defaultModel }).toEqual({ defaultProvider: "deepseek", defaultModel: initialModel });
       }
       if (flags.includes("--model")) {
         // The next process has no credentials for its profile default. Only the session's
@@ -682,7 +682,7 @@ describe("DSCode Pi integration", () => {
           defaultProvider: "anthropic", defaultModel: "claude-opus-5-5", defaultThinkingLevel: "max" }));
       }
     }
-    expect(selections).toEqual([["deepseek-v4-pro", "max"], ["deepseek-flash", "low"],
+    expect(selections).toEqual([[initialModel, "max"], ["deepseek-flash", "low"],
       ["deepseek-flash", "low"], ["deepseek-flash", "high"], ["deepseek-v4-pro", "max"]]);
   }, 15_000);
 

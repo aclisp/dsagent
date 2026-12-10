@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { defaultModelForProvider } from "./providers.ts";
+import { defaultModelForProvider, isSupportedProviderId } from "./providers.ts";
 
 interface DSCodePiSettings {
   defaultProvider?: string;
@@ -18,7 +18,7 @@ interface DSCodePiSettings {
 
 const ADAPTIVE_THEME = "dscode-light/dscode-dark";
 
-/** Seed the model for new profiles and fill missing TUI defaults without replacing preferences. */
+/** Fill missing model and TUI defaults without replacing preferences. */
 export async function ensureDSCodeStartupDefaults(agentDirectory: string): Promise<void> {
   const settingsPath = path.join(agentDirectory, "settings.json");
   let settings: DSCodePiSettings;
@@ -26,10 +26,17 @@ export async function ensureDSCodeStartupDefaults(agentDirectory: string): Promi
     settings = JSON.parse(await fs.readFile(settingsPath, "utf8")) as DSCodePiSettings;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
-    const defaultProvider = "deepseek";
-    settings = { defaultProvider, defaultModel: defaultModelForProvider(defaultProvider) };
+    settings = {};
   }
   let changed = false;
+  if (settings.defaultProvider === undefined) {
+    settings.defaultProvider = "deepseek";
+    changed = true;
+  }
+  if (settings.defaultModel === undefined && isSupportedProviderId(settings.defaultProvider)) {
+    settings.defaultModel = defaultModelForProvider(settings.defaultProvider);
+    changed = true;
+  }
   if (settings.theme === undefined) {
     settings.theme = ADAPTIVE_THEME;
     changed = true;
