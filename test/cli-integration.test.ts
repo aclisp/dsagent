@@ -598,7 +598,7 @@ describe("DSCode Pi integration", () => {
     }
   }, 15_000);
 
-  it.skipIf(process.platform === "win32")("uses the profile model at startup without pinning it on /resume", async () => {
+  it.skipIf(process.platform === "win32").each(["", "--continue", "-c"])("uses the profile model at startup (%j) without pinning it on /resume", async (flag) => {
     const cwd = await fs.realpath(root);
     await fs.writeFile(path.join(root, "settings.json"), JSON.stringify({
       defaultProvider: "deepseek", defaultModel: "deepseek-flash", cacheWarming: "off",
@@ -610,8 +610,7 @@ describe("DSCode Pi integration", () => {
       { type: "model_change", id: "01", parentId: null, timestamp, provider: "deepseek", modelId: "deepseek-v4-pro" },
       { type: "thinking_level_change", id: "02", parentId: "01", timestamp, thinkingLevel: "low" },
       { type: "message", id: "03", parentId: "02", timestamp, message: { role: "user", content: "previous conversation", timestamp: Date.now() } }];
-    await fs.writeFile(path.join(sessions, "history.jsonl"), entries.map(e => JSON.stringify(e)).join("\n") + "\n");
-    const tui = spawnTui(process.execPath, [path.resolve("src/cli.ts"), "--no-mcp", "--no-approve"], cwd, {
+    const tui = spawnTui(process.execPath, [path.resolve("src/cli.ts"), "--no-mcp", "--no-approve", ...(flag ? [flag] : [])], cwd, {
       ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: "file",
       DEEPSEEK_API_KEY: "test-only-key", PI_OFFLINE: "1", TERM: "xterm-256color",
     });
@@ -619,6 +618,8 @@ describe("DSCode Pi integration", () => {
     const wait = (text: string) => vi.waitFor(() => expect(stripVTControlCharacters(tui.output())).toContain(text), { timeout: 5000 });
     try {
       await wait("DeepSeek Flash · max effort");
+      // Make a session available to /resume only after the empty workspace has started.
+      await fs.writeFile(path.join(sessions, "history.jsonl"), entries.map(e => JSON.stringify(e)).join("\n") + "\n");
       send("/resume\r");
       await wait("› previous conversation");
       send("\r");
@@ -633,7 +634,7 @@ describe("DSCode Pi integration", () => {
   it.each([
     { flag: "--continue", defaults: {} },
     { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },
-  ])("uses Flash without history, then restores the saved selection with $flag", async ({ flag, defaults }) => {
+  ])("uses the startup default without history, then restores the saved selection with $flag", async ({ flag, defaults }) => {
     const selections: unknown[] = [];
     server = http.createServer(async (request, response) => {
       const chunks: Buffer[] = [];
@@ -649,7 +650,7 @@ describe("DSCode Pi integration", () => {
     await fs.writeFile(settingsPath, JSON.stringify({ cacheWarming: "off", ...defaults }));
     const otherWorkspace = path.join(root, "other-workspace");
     await fs.mkdir(otherWorkspace);
-    for (const flags of [[flag], ["-c", "--model", "deepseek-v4-pro", "--effort", "low"],
+    for (const flags of [[flag], ["-c", "--model", "deepseek-flash", "--effort", "low"],
       ["--continue"], ["-c", "--effort", "high"], [flag, "-C", otherWorkspace]]) {
       const result = await spawnCapture(process.execPath, ["src/cli.ts", "-C", root, "--base-url", `http://127.0.0.1:${port}`,
         "--no-tools", "--no-mcp", "--no-extensions", "--no-approve", ...flags, "-p", "Check selection"], {
@@ -667,8 +668,8 @@ describe("DSCode Pi integration", () => {
           defaultProvider: "anthropic", defaultModel: "claude-opus-5-5", defaultThinkingLevel: "max" }));
       }
     }
-    expect(selections).toEqual([["deepseek-flash", "max"], ["deepseek-v4-pro", "low"],
-      ["deepseek-v4-pro", "low"], ["deepseek-v4-pro", "high"], ["deepseek-flash", "max"]]);
+    expect(selections).toEqual([["deepseek-v4-pro", "max"], ["deepseek-flash", "low"],
+      ["deepseek-flash", "low"], ["deepseek-flash", "high"], ["deepseek-v4-pro", "max"]]);
   }, 15_000);
 
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("respects saved effort and explicit overrides through %s", async (entry) => {

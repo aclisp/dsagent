@@ -1,17 +1,17 @@
 import process from "node:process";
-import { parseArgs as parsePiArgs, SessionManager } from "@earendil-works/pi-coding-agent";
+import { parseArgs as parsePiArgs } from "@earendil-works/pi-coding-agent";
 import { takeProgramResumeToken } from "@earendil-works/pi-tui";
 import pc from "picocolors";
 import { ensureFirstRunAuth, runAuthCommand } from "./auth.ts";
 import { installDSCodeCredentialStore } from "./credential-store.ts";
 import { installDSCodeExecutionFolding } from "./execution-folding.ts";
 import { createDSCodeExtension } from "./dscode-extension.ts";
-import { applyDSCodeAgentDirArg, getDSCodeSessionsDir, initializeDSCodeHome } from "./home.ts";
+import { applyDSCodeAgentDirArg, initializeDSCodeHome } from "./home.ts";
 import { installPiLoginSecretMask } from "./pi-login-mask.ts";
 import { installPiMarkdownCodeBlocks } from "./pi-markdown.ts";
 import { createDSCodePiBuiltins, installMcpCredentialGuard } from "./pi-builtins.ts";
-import { defaultModelForProvider, parseSupportedProviderId, type SupportedProviderId } from "./providers.ts";
-import { parseRuntimeArgs, printDSCodeHelp, type ParsedRuntimeArgs } from "./runtime-options.ts";
+import { parseSupportedProviderId, type SupportedProviderId } from "./providers.ts";
+import { parseRuntimeArgs, printDSCodeHelp } from "./runtime-options.ts";
 import { installDSCodeRuntimeBranding } from "./runtime-branding.ts";
 import { ensureDSCodeUiDefaults } from "./ui-defaults.ts";
 import { getDSCodeThemePaths } from "./themes.ts";
@@ -31,20 +31,6 @@ export interface DSCodeCliOptions {
   handleCommand?: (args: readonly string[]) => boolean | Promise<boolean>;
   startWebContinuation?: WebContinuationFactory;
   openWorkspaceScheduler?: WorkspaceSchedulerFactory;
-}
-
-/** Use Pi's workspace and branch selection rather than guessing from files in the shared sessions directory. */
-function applyEmptyContinueDefault(parsed: ParsedRuntimeArgs): void {
-  if (parsed.modelPinned) return;
-  const pi = parsePiArgs(parsed.piArgs);
-  if (!pi.continue || pi.noSession || pi.session || pi.resume || pi.fork || pi.sessionId || pi.models || pi.listModels !== undefined) return;
-  const recent = SessionManager.continueRecent(process.cwd(), pi.sessionDir || getDSCodeSessionsDir());
-  if (recent.buildSessionContext().messages.length > 0) return;
-
-  parsed.options.providerId = "deepseek";
-  parsed.options.modelId = defaultModelForProvider("deepseek");
-  parsed.piArgs.unshift("--provider", parsed.options.providerId, "--model", parsed.options.modelId);
-  parsed.modelPinned = true;
 }
 
 /** Run one DSCode CLI, JSON, or RPC process using the shared runtime. */
@@ -88,7 +74,6 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
     });
     return;
   }
-  applyEmptyContinueDefault(parsed);
   // Otherwise Pi selects the model and checks the credentials for its actual provider.
   if (parsed.modelPinned) {
     await ensureFirstRunAuth({ providerId: parsed.options.providerId, piArgs: parsed.piArgs });
