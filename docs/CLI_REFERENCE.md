@@ -15,6 +15,9 @@ dscode -C ./my-project
 
 From a source checkout, use `pnpm dev -C ./my-project` instead.
 
+When DSCode creates a new global `settings.json`, it saves `deepseek/deepseek-flash`
+as the default model. It does not change model defaults in an existing file.
+
 In the terminal UI (TUI), run `/login` to choose a provider. When starting a new session without
 an explicit model selection, Pi uses the saved default model if available, or chooses from the
 available models. Use `/model` to change the current model, or override the startup choice with

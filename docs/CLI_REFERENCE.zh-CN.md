@@ -13,6 +13,8 @@ dscode -C ./my-project
 
 在源码仓库里启动时，改用 `pnpm dev -C ./my-project`。
 
+DSCode 首次创建全局 `settings.json` 时，会将 `deepseek/deepseek-flash` 保存为默认模型，不会改动已有文件里的模型设置。
+
 进入终端界面（TUI）后，用 `/login` 选择供应商。新建会话时，如果没有显式指定模型，Pi 优先使用已保存且可用的默认模型；
 否则从可用模型中选择。用 `/model` 切换当前模型，或用 `--provider <id> --model <id>` 覆盖本次启动的选择。
 

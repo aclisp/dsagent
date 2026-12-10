@@ -598,11 +598,8 @@ describe("DSCode Pi integration", () => {
     }
   }, 15_000);
 
-  it.skipIf(process.platform === "win32").each(["", "--continue", "-c"])("uses the profile model at startup (%j) without pinning it on /resume", async (flag) => {
+  it.skipIf(process.platform === "win32").each(["", "--continue", "-c"])("uses the new profile's default model at startup (%j) without pinning it on /resume", async (flag) => {
     const cwd = await fs.realpath(root);
-    await fs.writeFile(path.join(root, "settings.json"), JSON.stringify({
-      defaultProvider: "deepseek", defaultModel: "deepseek-flash", cacheWarming: "off",
-    }));
     const sessions = path.join(root, "sessions");
     await fs.mkdir(sessions);
     const timestamp = new Date().toISOString();

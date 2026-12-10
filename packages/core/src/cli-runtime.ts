@@ -13,7 +13,7 @@ import { createDSCodePiBuiltins, installMcpCredentialGuard } from "./pi-builtins
 import { parseSupportedProviderId, type SupportedProviderId } from "./providers.ts";
 import { parseRuntimeArgs, printDSCodeHelp } from "./runtime-options.ts";
 import { installDSCodeRuntimeBranding } from "./runtime-branding.ts";
-import { ensureDSCodeUiDefaults } from "./ui-defaults.ts";
+import { ensureDSCodeStartupDefaults } from "./startup-defaults.ts";
 import { getDSCodeThemePaths } from "./themes.ts";
 import { createTerminalResume } from "./terminal-resume.ts";
 import { DSCODE_VERSION } from "./version.ts";
@@ -64,7 +64,7 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
   const agentDirectory = await initializeDSCodeHome();
   process.env.PI_TELEMETRY ??= "0";
   process.env.PI_SKIP_VERSION_CHECK ??= "1";
-  await ensureDSCodeUiDefaults(agentDirectory);
+  await ensureDSCodeStartupDefaults(agentDirectory);
 
   const authCommand = parseAuthCommand(argv);
   if (authCommand) {

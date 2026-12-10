@@ -1,7 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { defaultModelForProvider } from "./providers.ts";
 
 interface DSCodePiSettings {
+  defaultProvider?: string;
+  defaultModel?: string;
   theme?: string;
   quietStartup?: boolean | "header";
   collapseChangelog?: boolean;
@@ -15,14 +18,16 @@ interface DSCodePiSettings {
 
 const ADAPTIVE_THEME = "dscode-light/dscode-dark";
 
-/** Apply DSCode's startup surface, cursor, and TUI defaults without replacing preferences. */
-export async function ensureDSCodeUiDefaults(agentDirectory: string): Promise<void> {
+/** Seed the model for new profiles and fill missing TUI defaults without replacing preferences. */
+export async function ensureDSCodeStartupDefaults(agentDirectory: string): Promise<void> {
   const settingsPath = path.join(agentDirectory, "settings.json");
-  let settings: DSCodePiSettings = {};
+  let settings: DSCodePiSettings;
   try {
     settings = JSON.parse(await fs.readFile(settingsPath, "utf8")) as DSCodePiSettings;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return;
+    const defaultProvider = "deepseek";
+    settings = { defaultProvider, defaultModel: defaultModelForProvider(defaultProvider) };
   }
   let changed = false;
   if (settings.theme === undefined) {
@@ -50,7 +55,7 @@ export async function ensureDSCodeUiDefaults(agentDirectory: string): Promise<vo
     changed = true;
   }
   if (settings.fullscreenExitOutput === undefined) {
-    settings.fullscreenExitOutput = "transcript";
+    settings.fullscreenExitOutput = "resume-hint";
     changed = true;
   }
   if (settings.fullscreenScrollbar === undefined) {
