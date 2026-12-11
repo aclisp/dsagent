@@ -32,8 +32,9 @@ async function setup(root?: string) {
     getOptions: vi.fn(() => ({ ...options, effort: "high" as const, activeTools: ["read"], toolsExplicit: true })),
     restoreOptions: vi.fn(async () => {}),
   };
-  const service: WebContinuationService = {
+  const service: WebContinuationService & { url: string; qr: string } = {
     url: "http://127.0.0.1:8899/chat/private-id", qr: "QR",
+    rotateLink: vi.fn(async (_id, save) => { await save(); }),
     prepareTakeback: vi.fn(() => ({ position: null })), close: vi.fn(async () => {}),
   };
   const start = vi.fn(async (_options: StartWebContinuationOptions) => service);
@@ -57,7 +58,7 @@ async function setup(root?: string) {
 describe("Web network preferences", () => {
   it("guides argument entry without overwriting previous options or requiring example values", async () => {
     const { completeWeb } = await setup();
-    expect((await completeWeb(""))?.map(item => item.label)).toEqual(["--host", "--port", "--url", "status"]);
+    expect((await completeWeb(""))?.map(item => item.label)).toEqual(["--host", "--port", "--url", "status", "rotate-id"]);
     expect((await completeWeb("--ho"))?.[0]?.value).toBe("--host ");
     expect((await completeWeb("--host "))?.map(item => item.label)).toContain("127.0.0.1");
     expect((await completeWeb("--host ::1 --port=8"))?.[0]?.value).toBe("--host ::1 --port=8899");
@@ -65,6 +66,7 @@ describe("Web network preferences", () => {
     expect((await completeWeb("--port 9123")) ?? []).toEqual([]);
     expect((await completeWeb("--host ::1 --port 9123 "))?.map(item => item.label)).toEqual(["--url"]);
     expect(await completeWeb("status")).toBeNull();
+    expect((await completeWeb("rot"))?.[0]?.value).toBe("rotate-id");
   });
 
   it("orders matching values by source and deduplicates them in favor of the highest priority", async () => {
@@ -130,6 +132,7 @@ describe("Web network preferences", () => {
     }
     expect(() => parseWebArguments("--host")).toThrow("requires a value");
     expect(() => parseWebArguments("--wat yes")).toThrow("Usage");
+    expect(() => parseWebArguments("rotate-id --port 8899")).toThrow("Usage");
   });
 
   it("resolves workspace aliases to the same saved ID and network parameters", async () => {
@@ -158,6 +161,54 @@ describe("Web network preferences", () => {
 });
 
 describe("TUI Web ownership", () => {
+  it("rotates only the stopped workspace's saved ID for the next handoff", async () => {
+    const h = await setup();
+    const key = realpathSync(h.root);
+    const other = path.join(key, "other");
+    const oldId = "a".repeat(32);
+    const otherId = "b".repeat(32);
+    const network = { host: "::1", port: 8900, url: "https://workspace.example" };
+    const file = path.join(h.root, "config.json");
+    await writeFile(file, JSON.stringify({ web: {
+      workspaces: { [key]: { id: oldId, ...network }, [other]: { id: otherId } },
+      workspaceIds: { [key]: oldId, [other]: otherId },
+    } }));
+
+    await h.run("web", "rotate-id");
+    const { id } = getWebWorkspaceSettings(h.root);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(id).not.toBe(oldId);
+    expect(h.start).not.toHaveBeenCalled();
+    expect(h.ui.notify).toHaveBeenLastCalledWith("Web link ID rotated. Run /web to get the new link.", "info");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ web: {
+      workspaces: { [key]: { id, ...network }, [other]: { id: otherId } },
+      workspaceIds: { [other]: otherId },
+    } });
+
+    const position = { sessionId: "conversation", sessionFile: path.join(h.root, "conversation.jsonl"), leafId: "selected-leaf" };
+    vi.mocked(h.runtime.getPosition).mockReturnValue(position);
+    await h.run("web");
+    expect(h.start.mock.calls[0]![0]).toMatchObject({ linkId: id, network, position });
+    await h.controller.close();
+  });
+
+  it("rotates the running Web link without checking task idleness or restarting", async () => {
+    const h = await setup();
+    await h.run("web");
+    const before = getWebWorkspaceSettings(h.root).id;
+    vi.mocked(h.runtime.assertIdle).mockImplementation(() => { throw new Error("busy"); });
+
+    await h.run("web", "rotate-id");
+
+    const { id } = getWebWorkspaceSettings(h.root);
+    expect(id).not.toBe(before);
+    expect(h.service.rotateLink).toHaveBeenCalledExactlyOnceWith(id, expect.any(Function));
+    expect(h.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Web link ID rotated."), "info");
+    expect(h.start).toHaveBeenCalledOnce();
+    expect(h.service.close).not.toHaveBeenCalled();
+    await h.controller.close();
+  });
+
   it("moves the legacy workspace ID after a successful start without changing it", async () => {
     const h = await setup();
     const key = realpathSync(h.root);
@@ -176,7 +227,7 @@ describe("TUI Web ownership", () => {
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual(legacy);
 
     await h.run("web");
-    expect(h.start.mock.calls[1]![0]).toMatchObject({ workspaceId: id, network: { port: 8899 } });
+    expect(h.start.mock.calls[1]![0]).toMatchObject({ linkId: id, network: { port: 8899 } });
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ web: {
       port: 8899,
       workspaces: { [key]: { id } },
@@ -208,30 +259,30 @@ describe("TUI Web ownership", () => {
     await writeFile(file, JSON.stringify(settings));
 
     await h.run("web", "--port 8900 --url https://workspace.example");
-    const { network, workspaceId } = h.start.mock.calls[0]![0];
+    const { network, linkId } = h.start.mock.calls[0]![0];
     expect(network).toEqual({ host: "::1", port: 8900, url: "https://workspace.example" });
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
-      ...settings, web: { ...settings.web, workspaces: { [key]: { id: workspaceId, port: 8900, url: "https://workspace.example" } } },
+      ...settings, web: { ...settings.web, workspaces: { [key]: { id: linkId, port: 8900, url: "https://workspace.example" } } },
     });
 
     await h.run("tui");
     await h.run("web", "--port 9000");
     const nextNetwork = { ...network, port: 9000 };
-    expect(h.start.mock.calls[1]![0]).toMatchObject({ workspaceId, network: nextNetwork });
+    expect(h.start.mock.calls[1]![0]).toMatchObject({ linkId, network: nextNetwork });
     await h.controller.close();
 
     const restarted = await setup(h.root);
     await restarted.run("web");
-    expect(restarted.start.mock.calls[0]![0]).toMatchObject({ workspaceId, network: nextNetwork });
+    expect(restarted.start.mock.calls[0]![0]).toMatchObject({ linkId, network: nextNetwork });
     await restarted.run("tui");
 
     const remembered = JSON.parse(await readFile(file, "utf8"));
-    expect(remembered.web.workspaces[key]).toEqual({ id: workspaceId, port: 9000, url: "https://workspace.example" });
-    remembered.web.workspaces[key] = { id: workspaceId };
+    expect(remembered.web.workspaces[key]).toEqual({ id: linkId, port: 9000, url: "https://workspace.example" });
+    remembered.web.workspaces[key] = { id: linkId };
     await writeFile(file, JSON.stringify(remembered));
     const globalNetwork = { host: "::1", port: 9123, url: "https://global.example" };
     await restarted.run("web");
-    expect(restarted.start.mock.calls[1]![0]).toMatchObject({ workspaceId, network: globalNetwork });
+    expect(restarted.start.mock.calls[1]![0]).toMatchObject({ linkId, network: globalNetwork });
     await restarted.run("tui");
 
     const other = path.join(h.root, "other");
@@ -271,26 +322,26 @@ describe("TUI Web ownership", () => {
   it("reuses the workspace ID across handoffs and TUI restarts while passing the current conversation", async () => {
     const first = await setup();
     await first.run("web");
-    const id = first.start.mock.calls[0]![0].workspaceId;
+    const id = first.start.mock.calls[0]![0].linkId;
     expect(id).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(getWebWorkspaceSettings(first.root).id).toBe(id);
     await first.run("tui");
     await first.run("web");
-    expect(first.start.mock.calls[1]![0].workspaceId).toBe(id);
+    expect(first.start.mock.calls[1]![0].linkId).toBe(id);
     await first.controller.close();
 
     const second = await setup(first.root);
     const position = { sessionId: "another-conversation", sessionFile: path.join(first.root, "another.jsonl"), leafId: "selected-leaf" };
     vi.mocked(second.runtime.getPosition).mockReturnValue(position);
     await second.run("web");
-    expect(second.start.mock.calls[0]![0]).toMatchObject({ workspaceId: id, position });
+    expect(second.start.mock.calls[0]![0]).toMatchObject({ linkId: id, position });
     await second.controller.close();
 
     const otherWorkspace = path.join(first.root, "other");
     await mkdir(otherWorkspace);
     vi.mocked(second.runtime.getOptions).mockReturnValue({ ...second.options, cwd: otherWorkspace });
     await second.run("web");
-    const otherId = second.start.mock.calls[1]![0].workspaceId;
+    const otherId = second.start.mock.calls[1]![0].linkId;
     expect(otherId).not.toBe(id);
     expect(getWebWorkspaceSettings(first.root).id).toBe(id);
     expect(getWebWorkspaceSettings(otherWorkspace)).toMatchObject({ id: otherId, workspace: {} });
@@ -332,12 +383,12 @@ describe("TUI Web ownership", () => {
   it("leaves the TUI usable after startup failure and allows retry", async () => {
     const h = await setup();
     await h.run("web", "--port 8900");
-    const { workspaceId } = h.start.mock.calls[0]![0];
+    const { linkId } = h.start.mock.calls[0]![0];
     await h.run("tui");
     h.start.mockRejectedValueOnce(new Error("port is in use"));
     await h.run("web", "--port 9000");
     expect(h.ui.notify).toHaveBeenLastCalledWith("port is in use", "error");
-    expect(getWebWorkspaceSettings(h.root)).toMatchObject({ id: workspaceId, workspace: { port: 8900 } });
+    expect(getWebWorkspaceSettings(h.root)).toMatchObject({ id: linkId, workspace: { port: 8900 } });
     await h.run("web", "status");
     expect(h.ui.notify).toHaveBeenLastCalledWith("Web is stopped.", "info");
     await h.run("web");

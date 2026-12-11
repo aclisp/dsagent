@@ -1,4 +1,5 @@
 import { Termino } from "./termino.js";
+import { openWebEvents, webFetch, webWorkspaceKey } from "/web-client.js";
 
 const terminalElement = document.getElementById("terminal");
 const term = Termino(terminalElement);
@@ -368,7 +369,7 @@ async function askDialog(question) {
 
 async function api(path, options = {}) {
   try {
-    const response = await fetch(path, options);
+    const response = await webFetch(path, options);
     const text = await response.text();
     let body = null;
     if (text.length > 0) {
@@ -568,7 +569,7 @@ async function handleUiRequest(request, turnId) {
 }
 
 function openStream() {
-  const source = new EventSource(`/v1/sessions/${sessionId}/events`);
+  const source = openWebEvents(`/v1/sessions/${sessionId}/events`);
   stream = source;
   source.addEventListener("open", () => {
     lastEventAt = Date.now();
@@ -741,7 +742,7 @@ async function reattach() {
       return false;
     }
   }
-  const listing = await api(`/v1/sessions?workspaceId=${workspaceId}`);
+  const listing = await api(`/v1/sessions?workspaceId=${webWorkspaceKey(workspaceId)}`);
   if (!listing.ok) return false;
   const entry = listing.body.sessions[0];
   if (!entry) return false;
@@ -749,7 +750,7 @@ async function reattach() {
     sessionId = entry.session.id;
   } else {
     const response = await jsonPost("/v1/sessions", {
-      workspaceId,
+      workspaceId: entry.workspaceId,
       ...(sessionChange?.command === "/clear" ? {} : { resumeSessionId: sessionId }),
     });
     if (!response.ok) return false;
@@ -850,7 +851,7 @@ async function boot() {
     out("[missing workspace in URL]");
     return;
   }
-  const listing = await api(`/v1/sessions?workspaceId=${workspaceId}`);
+  const listing = await api(`/v1/sessions?workspaceId=${webWorkspaceKey(workspaceId)}`);
   if (!listing.ok) {
     out(`[cannot reach the adapter: ${listing.status}]`);
     return;

@@ -29,6 +29,7 @@ function harness(page: "chat" | "app", command: string) {
   const notice = vi.fn();
   const context = createContext({
     api, jsonPost, renderHistory, openStream,
+    webWorkspaceKey: (fallback: string) => fallback,
     term: { clear }, endStream() {},
     document: { visibilityState: "visible" },
     messageInput: { value: command },

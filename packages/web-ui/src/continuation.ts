@@ -5,11 +5,17 @@ import { resolveChatAgentName } from "./chat-page.ts";
 import { createWebUiServer } from "./web-ui-server.ts";
 import { configuredContinuationProviders } from "./configured-chat-providers.ts";
 import type { WebBackgroundServices } from "./background-services.ts";
+import { ContinuationAccess } from "./continuation-access.ts";
 
 export async function startWebContinuation(options: StartWebContinuationOptions): Promise<WebContinuationService> {
-  const { workspaceId } = options;
-  const url = `${webOrigin(options.network)}/chat/${workspaceId}`;
-  const qr = await QRCode.toString(url, { type: "terminal", small: true });
+  const workspaceId = "workspace";
+  const origin = webOrigin(options.network);
+  const getLink = async (id: string) => {
+    const url = `${origin}/chat/${id}`;
+    return { url, qr: await QRCode.toString(url, { type: "terminal", small: true }) };
+  };
+  let link: Awaited<ReturnType<typeof getLink>> | undefined = await getLink(options.linkId);
+  const access = new ContinuationAccess(options.linkId);
   let control: HttpSessionControl | undefined;
   let background: WebBackgroundServices | undefined;
   const maxUploadBytes = 100 * 1024 * 1024;
@@ -18,6 +24,7 @@ export async function startWebContinuation(options: StartWebContinuationOptions)
   });
   const server = await createWebUiServer({
     workspaces: { [workspaceId]: options.runtimeOptions.cwd },
+    continuationAccess: access,
     runtimeOptions: options.runtimeOptions,
     sessionDir: options.sessionDir,
     initialPosition: options.position,
@@ -58,7 +65,17 @@ export async function startWebContinuation(options: StartWebContinuationOptions)
   server.server.once("close", () => stopped());
   server.server.once("error", stopped);
   return {
-    url, qr,
+    get url() { return link?.url; },
+    get qr() { return link?.qr; },
+    async rotateLink(id, save) {
+      access.revoke();
+      link = undefined;
+      await save();
+      const next = await getLink(id);
+      if (stopping) return;
+      access.enable(id);
+      link = next;
+    },
     activate() { control!.openAdmission(); background!.start(); },
     status: () => background!.status(),
     prepareTakeback: () => control!.prepareTakeback(workspaceId),

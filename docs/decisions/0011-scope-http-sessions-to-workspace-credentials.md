@@ -1,6 +1,6 @@
 # ADR-0011: Require the workspace credential on HTTP session routes
 
-- Status: Deferred; not implemented
+- Status: Implemented for TUI-owned `/web`; deferred for standalone Web and HTTP adapter embeddings
 - Date: 2026-11-26
 - Related: [ADR-0007](0007-tui-web-session-handoff.md)
 
@@ -21,8 +21,11 @@ only the files in an explicitly selected publication snapshot. An isolated
 does not normally expose chat requests, JSONL paths, or handoff documents. The
 first priority is to ensure that neither private ID appears in the public link
 or published files. The proposal below is not a prerequisite for that work.
-Until it is implemented, an independently leaked active session ID still
-authorizes access to that session.
+On TUI-owned `/web`, [ADR-0007](0007-tui-web-session-handoff.md) now requires the
+current workspace credential for all session requests. Only its event stream
+accepts a query credential, to support native `EventSource` on the TUI-owned
+listener. On standalone deployments and embeddings, an independently leaked
+active session ID can still authorize access to that session.
 
 The original transport proposal used `?workspaceId=<id>` because it works with
 native `EventSource`. A proxy that logs full request URLs would then record both
