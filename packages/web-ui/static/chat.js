@@ -1,4 +1,5 @@
 import { marked } from "/marked.esm.js";
+import { openWebEvents, webFetch, webWorkspaceKey } from "/web-client.js";
 
 marked.setOptions({ gfm: true });
 
@@ -138,7 +139,7 @@ const compactHeaderMedia = window.matchMedia(
 
 async function api(path, options = {}) {
   try {
-    const response = await fetch(path, options);
+    const response = await webFetch(path, options);
     const text = await response.text();
     let body = null;
     if (text.length > 0) {
@@ -1557,7 +1558,7 @@ function addCurrentStreamListener(source, type, listener) {
 
 function openStream() {
   state.stream?.close();
-  const source = new EventSource(`/v1/sessions/${state.sessionId}/events`);
+  const source = openWebEvents(`/v1/sessions/${state.sessionId}/events`);
   state.stream = source;
   state.lastEventAt = Date.now();
   addCurrentStreamListener(source, "open", () => {
@@ -1646,7 +1647,7 @@ async function activateSession(entry) {
     return true;
   }
   if (response.status === 409) {
-    const retry = await api(`/v1/sessions?workspaceId=${state.workspaceId}`);
+    const retry = await api(`/v1/sessions?workspaceId=${webWorkspaceKey(state.workspaceId)}`);
     const active = retry.ok ? retry.body.sessions[0] : null;
     if (active?.active) {
       reconcileSessionStatus(active.session);
@@ -1666,7 +1667,7 @@ async function attachSession() {
       return false;
     }
   }
-  const listing = await api(`/v1/sessions?workspaceId=${state.workspaceId}`);
+  const listing = await api(`/v1/sessions?workspaceId=${webWorkspaceKey(state.workspaceId)}`);
   if (!listing.ok) return false;
   const entry = listing.body.sessions[0];
   if (!entry) return false;

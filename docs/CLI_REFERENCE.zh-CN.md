@@ -13,6 +13,8 @@ dscode -C ./my-project
 
 在源码仓库里启动时，改用 `pnpm dev -C ./my-project`。
 
+DSCode 会补齐全局 `settings.json` 中缺失的模型设置，不覆盖已有值。默认供应商是 `deepseek`，其默认模型是 `deepseek-flash`。
+
 进入终端界面（TUI）后，用 `/login` 选择供应商。新建会话时，如果没有显式指定模型，Pi 优先使用已保存且可用的默认模型；
 否则从可用模型中选择。用 `/model` 切换当前模型，或用 `--provider <id> --model <id>` 覆盖本次启动的选择。
 
@@ -98,8 +100,8 @@ Node.js 版默认使用 `workspace-write`，命令默认不能联网。**独立�
 ```
 
 生成的网址就是访问凭据，请勿公开。远程访问时使用 HTTPS 反向代理，并通过 `--url` 指定其访问源。
-`/web` 也会启动工作区的调度器和已配置的企业微信、微信通道；`/tui` 会停止这些服务。浏览器可以发起审批，
-IM 和定时任务无法取得新的审批。详见 [Web UI 指南](../packages/web-ui/README.md#temporary-service-from-the-tui)
+
+浏览器可以发起审批，IM 和定时任务无法取得新的审批。详见 [Web UI 指南](../packages/web-ui/README.md#temporary-service-from-the-tui)
 和[交接网络配置](decisions/0007-tui-web-session-handoff.md#6-networking-and-persistent-preferences)。
 
 ## 扩展与自动化

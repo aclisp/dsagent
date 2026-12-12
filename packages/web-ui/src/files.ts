@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 
 export interface RegisterFileRoutesOptions {
   maxUploadBytes: number;
+  resolveWorkspace?: (id: string) => string | undefined;
 }
 
 /**
@@ -17,13 +18,13 @@ export function registerFileRoutes(
   workspaces: Readonly<Record<string, string>>,
   options: RegisterFileRoutesOptions,
 ): void {
-  const { maxUploadBytes } = options;
+  const { maxUploadBytes, resolveWorkspace = id => workspaces[id] } = options;
 
   server.post<{ Params: { workspaceId: string } }>(
     "/v1/workspaces/:workspaceId/files",
     { bodyLimit: maxUploadBytes },
     async (request, reply) => {
-      const cwd = workspaces[request.params.workspaceId];
+      const cwd = resolveWorkspace(request.params.workspaceId);
       if (!cwd) return reply.code(404).send({ error: "workspace_not_found" });
       if (!request.isMultipart()) {
         return reply.code(400).send({ error: "invalid_upload" });
@@ -65,7 +66,7 @@ export function registerFileRoutes(
   server.get<{ Params: { workspaceId: string; "*": string } }>(
     "/share/:workspaceId/*",
     async (request, reply) => {
-      const cwd = workspaces[request.params.workspaceId];
+      const cwd = resolveWorkspace(request.params.workspaceId);
       if (!cwd) return reply.code(404).send({ error: "workspace_not_found" });
       const rel = request.params["*"];
       if (rel === undefined || rel.length === 0 || path.isAbsolute(rel)) {

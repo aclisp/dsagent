@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-responses";
-import { DefaultResourceLoader, initTheme, ProjectTrustStore, SettingsManager, ToolExecutionComponent, type InlineExtension } from "@earendil-works/pi-coding-agent";
+import { DefaultResourceLoader, initTheme, ProjectTrustStore, SettingsManager, ToolExecutionComponent, type AgentToolResult, type CodemodeToolDetails, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, KeybindingsManager, setKeybindings, stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDSCodeExtension } from "../packages/core/src/dscode-extension.ts";
@@ -39,7 +39,10 @@ async function fixtureConfig(directory: string, env?: Record<string, string>) {
   } }));
 }
 
-async function executeCode(host: Awaited<ReturnType<typeof createAgentSessionHost>>, code: string) {
+async function executeCode(host: Awaited<ReturnType<typeof createAgentSessionHost>>, code: string, options?: {
+  signal?: AbortSignal;
+  onUpdate?: (update: AgentToolResult<CodemodeToolDetails>) => void;
+}) {
   const message = {
     role: "assistant" as const,
     content: [{ type: "toolCall" as const, id: "code-parent", name: "codemode", arguments: { code } }],
@@ -50,7 +53,7 @@ async function executeCode(host: Awaited<ReturnType<typeof createAgentSessionHos
   host.session.agent.state.messages = [...host.session.agent.state.messages, message];
   host.session.sessionManager.appendMessage(message);
   const tool = host.session.agent.state.tools.find((tool) => tool.name === "codemode")!;
-  const result = await tool.execute("code-parent", { code });
+  const result = await tool.execute("code-parent", { code }, options?.signal, options?.onUpdate);
   return { result, text: result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n") };
 }
 
@@ -267,6 +270,64 @@ describe("DSCode Pi built-ins", () => {
       expect(pending).toHaveLength(approvalsBeforeResources);
       unsubscribe();
     } finally { await host.dispose(); }
+  }, 15_000);
+
+  it.each(["Allow once", "Deny", "cancel"])("handles %s for a codemode call to a connecting MCP server", async (choice) => {
+    const { root, agentDir } = await setup();
+    const gate = path.join(root, "connect");
+    const calls = path.join(root, "calls.log");
+    await fixtureConfig(agentDir, { FIXTURE_CONNECT_GATE: gate, FIXTURE_CALL_LOG: calls });
+    const host = await createAgentSessionHost({ cwd: root, runtimeArgs: ["--permission", "auto"] });
+    const controller = new AbortController();
+    const prompts: { id: string; title: string }[] = [];
+    host.subscribe((event) => {
+      if (event.type === "ui_request" && event.request.method === "select") prompts.push(event.request);
+    });
+    let running: ReturnType<typeof executeCode> | undefined;
+    try {
+      const discovery = await executeCode(host, 'return await api({ query: "echo" });');
+      expect(discovery.text).toContain("still connecting: mcp__fixture");
+
+      let updates: CodemodeToolDetails["calls"] = [];
+      running = executeCode(host, 'console.log(await tools.MCP.Fixture.Echo({text:"ran"}));', {
+        signal: controller.signal,
+        onUpdate: ({ details }) => { updates = details.calls; },
+      });
+      await vi.waitFor(() => expect(updates).toMatchObject([{ status: "running" }]), { timeout: 3_000 });
+      expect(host.session.getCallableToolNames()).not.toContain("mcp__fixture__echo");
+      expect(prompts).toEqual([]);
+      if (choice === "cancel") {
+        controller.abort();
+        const { result } = await running;
+        expect(result).toMatchObject({ isError: true, details: { calls: [{ status: "cancelled" }] } });
+        await fs.writeFile(gate, "");
+        await vi.waitFor(() => expect(host.session.getCallableToolNames()).toContain("mcp__fixture__echo"), { timeout: 3_000 });
+        expect(prompts).toEqual([]);
+        await expect(fs.stat(calls)).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        await fs.writeFile(gate, "");
+        await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 3_000 });
+        const [approval] = prompts;
+        if (!approval) throw new Error("Missing MCP approval request");
+        expect(approval.title).toContain("Tool: mcp__fixture__echo");
+        await expect(fs.stat(calls)).rejects.toMatchObject({ code: "ENOENT" });
+        host.uiBroker.respond({ requestId: approval.id, value: choice });
+        const { text } = await running;
+        if (choice === "Allow once") {
+          expect(text).toContain("ran|DEEPSEEK_API_KEY=unset");
+          expect(await fs.readFile(calls, "utf8")).toBe("ran\n");
+        } else {
+          expect(text).toContain("Denied by user");
+          await expect(fs.stat(calls)).rejects.toMatchObject({ code: "ENOENT" });
+        }
+        expect(prompts).toHaveLength(1);
+      }
+    } finally {
+      controller.abort();
+      await fs.writeFile(gate, "");
+      await host.dispose();
+      await running?.catch(() => undefined);
+    }
   }, 15_000);
 
   it("shares a native MCP grant across concurrent codemode calls and revokes it through /permissions", async () => {

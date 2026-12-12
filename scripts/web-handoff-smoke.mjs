@@ -73,6 +73,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     ["ARTIFACT_SCHEDULED_PUBLISH", "dscode-artifact publish"],
     ["TUI_SCHEDULED_APPROVAL_FIXTURE", "printf scheduled-approval-fixture"],
   ];
+  const rotationTurn = Promise.withResolvers();
   const provider = http.createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -108,6 +109,10 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
       { type: "response.completed", response: { id: "resp_handoff", status: "completed", output: [message], usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 13 } } },
     ];
     response.writeHead(200, { "content-type": "text/event-stream" });
+    if (lastUser.includes("WEB_ROTATE_ACTIVE_FIXTURE")) {
+      response.flushHeaders();
+      await rotationTurn.promise;
+    }
     for (const event of events) {
       if (message.type === "function_call" && event.type === "response.output_text.delta") continue;
       response.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -244,31 +249,37 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     const origin = `http://127.0.0.1:${port}`;
     const privateUrl = output.match(new RegExp(`${origin}/chat/[A-Za-z0-9_-]+`))?.[0];
     assert.ok(privateUrl, "private URL is shown in TUI");
-    const workspaceId = new URL(privateUrl).pathname.split("/").at(-1);
-    assert.equal(workspaceId, legacyWorkspaceId, "migration preserves the existing private URL credential");
-    const debugUrl = `${origin}/debug/${workspaceId}`;
+    let linkId = new URL(privateUrl).pathname.split("/").at(-1);
+    assert.equal(linkId, legacyWorkspaceId, "migration preserves the existing private URL credential");
+    const debugUrl = `${origin}/debug/${linkId}`;
     const chatPage = await fetch(privateUrl);
     assert.equal(chatPage.status, 200);
-    assert.match(await chatPage.text(), /<title>与 Handoff &amp; Review 私聊<\/title>/);
+    const chatHtml = await chatPage.text();
+    assert.match(chatHtml, /<title>与 Handoff &amp; Review 私聊<\/title>/);
+    const workspaceId = chatHtml.match(/name="dscode-workspace-key" content="([^"]+)"/)?.[1];
+    assert.ok(workspaceId && workspaceId !== linkId, "the internal workspace key is not the browser credential");
+    const webFetch = (route, options = {}, credential = linkId) => fetch(`${origin}${route}`, {
+      ...options, headers: { ...options.headers, "x-dscode-web-key": credential },
+    });
     const debugPage = await fetch(debugUrl);
     assert.equal(debugPage.status, 200);
     const debugHtml = await debugPage.text();
     assert.match(debugHtml, /<title>Handoff &amp; Review — Debug<\/title>/);
     assert.match(debugHtml, /<h1>Handoff &amp; Review<\/h1>/);
-    for (const asset of ["chat-theme.js", "chat.js", "chat.css", "marked.esm.js", "favicon.png"].map(name => `${origin}/${name}`)) {
+    for (const asset of ["chat-theme.js", "chat.js", "chat.css", "marked.esm.js", "favicon.png", "web-client.js"].map(name => `${origin}/${name}`)) {
       const response = await fetch(asset);
       assert.equal(response.status, 200, asset);
       assert.ok((await response.arrayBuffer()).byteLength > 0, asset);
     }
-    const listing = await (await fetch(`${origin}/v1/sessions?workspaceId=${workspaceId}`)).json();
+    const listing = await (await webFetch(`/v1/sessions?workspaceId=${workspaceId}`)).json();
     let id = listing.sessions[0].session.id;
-    const history = () => fetch(`${origin}/v1/sessions/${id}/messages`).then(response => response.json());
+    const history = () => webFetch(`/v1/sessions/${id}/messages`).then(response => response.json());
     assert.match(JSON.stringify(await history()), /TUI_BEFORE_HANDOFF/);
     const turn = async message => {
-      const response = await fetch(`${origin}/v1/sessions/${id}/turns`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, clientId: "phone" }) });
+      const response = await webFetch(`/v1/sessions/${id}/turns`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, clientId: "phone" }) });
       assert.equal(response.status, 202, await response.text());
       const deadline = Date.now() + 8000;
-      while ((await (await fetch(`${origin}/v1/sessions/${id}`)).json()).status !== "idle") {
+      while ((await (await webFetch(`/v1/sessions/${id}`)).json()).status !== "idle") {
         if (Date.now() > deadline) throw new Error("Web turn did not settle");
         await new Promise(resolve => setTimeout(resolve, 25));
       }
@@ -285,8 +296,8 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     await command("/effort max", "Thinking effort: max");
     // /reload must retain Web's branch even after the old TUI appended settings
     // to its stale branch. This reproduces the two-runtime last-written hazard.
-    assert.equal((await fetch(`${origin}/v1/sessions/${id}`, { method: "DELETE" })).status, 204);
-    const reloaded = await fetch(`${origin}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspaceId, resumeSessionId: id }) });
+    assert.equal((await webFetch(`/v1/sessions/${id}`, { method: "DELETE" })).status, 204);
+    const reloaded = await webFetch("/v1/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspaceId, resumeSessionId: id }) });
     assert.equal(reloaded.status, 201, await reloaded.text());
     assert.match(JSON.stringify(await history()), /WEB_CONTINUED/);
     await takeBack();
@@ -301,11 +312,10 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     const allUrls = output.match(new RegExp(`${origin}/chat/[A-Za-z0-9_-]+`, "g"));
     const nextUrl = allUrls.at(-1);
     assert.equal(nextUrl, privateUrl, "the workspace URL survives repeated handoffs");
-    const nextWorkspaceId = new URL(nextUrl).pathname.split("/").at(-1);
-    const current = await (await fetch(`${origin}/v1/sessions?workspaceId=${nextWorkspaceId}`)).json();
+    const current = await (await webFetch(`/v1/sessions?workspaceId=${workspaceId}`)).json();
     id = current.sessions[0].session.id;
-    assert.equal((await fetch(`${origin}/v1/sessions/${id}`, { method: "DELETE" })).status, 204);
-    const cleared = await (await fetch(`${origin}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspaceId: nextWorkspaceId }) })).json();
+    assert.equal((await webFetch(`/v1/sessions/${id}`, { method: "DELETE" })).status, 204);
+    const cleared = await (await webFetch("/v1/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspaceId }) })).json();
     assert.notEqual(cleared.id, id);
     id = cleared.id;
     assert.deepEqual((await history()).messages, []);
@@ -327,7 +337,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     assert.match(JSON.stringify(requests.at(-1).input), /Denied by user/);
     const preferences = JSON.parse(await readFile(path.join(home, "config.json"), "utf8"));
     assert.deepEqual(preferences, { cli_auth_credentials_store: "file", sentinel: "preserve",
-      web: { port: globalPort, workspaces: { [localWorkspace]: { id: workspaceId, port } } } });
+      web: { port: globalPort, workspaces: { [localWorkspace]: { id: linkId, port } } } });
     await command("/web");
     const restartedChatPage = await webResponse(privateUrl, "restarted Web serving the workspace conversation");
     assert.equal(restartedChatPage.status, 200, "the saved URL also serves a different conversation in the workspace");
@@ -337,7 +347,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     const restartedDebugHtml = await restartedDebugPage.text();
     assert.match(restartedDebugHtml, /<title>Handoff &amp; Review — Debug<\/title>/);
     assert.match(restartedDebugHtml, /<h1>Handoff &amp; Review<\/h1>/);
-    const latest = await (await fetch(`${origin}/v1/sessions?workspaceId=${workspaceId}`)).json();
+    const latest = await (await webFetch(`/v1/sessions?workspaceId=${workspaceId}`)).json();
     id = latest.sessions[0].session.id;
     assert.notEqual(id, cleared.id);
     assert.match(JSON.stringify(await history()), /TUI_AFTER_CLEAR/);
@@ -383,7 +393,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     let published;
     await waitFor(async () => {
       published = (await history()).messages.findLast(message => message.artifact?.kind === "published");
-      return published && (await (await fetch(`${origin}/v1/sessions/${id}`)).json()).status === "idle";
+      return published && (await (await webFetch(`/v1/sessions/${id}`)).json()).status === "idle";
     }, "IM confirmation publishing the Web draft");
     assert.match(JSON.stringify(requests[beforeArtifactIm].input), /IM message: direct=conv-/);
     const artifactUrl = new URL(published.artifact.publication.sharePath, origin);
@@ -405,12 +415,61 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     const restartedShare = await webResponse(artifactUrl, "artifact share after restarting Web");
     assert.equal(restartedShare.status, 200, "share link works after restarting Web");
     assert.equal(await restartedShare.text(), artifactHtml);
+    const oldId = linkId;
+    const streamDeadline = AbortSignal.timeout(8000);
+    const eventUrl = `${origin}/v1/sessions/${id}/events`;
+    assert.equal((await webFetch(`/v1/sessions/${id}/events`, { signal: streamDeadline })).status, 404,
+      "the event stream requires the query credential even when the header is supplied");
+    const oldEvents = await fetch(`${eventUrl}?linkId=${oldId}`, { signal: streamDeadline });
+    assert.equal(oldEvents.status, 200);
+    const oldReader = oldEvents.body.getReader();
+    assert.equal((await webFetch(`/v1/sessions/${id}/turns`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "WEB_ROTATE_ACTIVE_FIXTURE" }),
+    })).status, 202);
+    await waitFor(() => JSON.stringify(requests.at(-1).input).includes("WEB_ROTATE_ACTIVE_FIXTURE"), "active turn before link rotation");
+    await command("/web rotate-id", "Web link ID rotated.");
+    const rotatedConfig = JSON.parse(await readFile(path.join(home, "config.json"), "utf8"));
+    linkId = rotatedConfig.web.workspaces[localWorkspace].id;
+    assert.notEqual(linkId, oldId);
+    try { while (!(await oldReader.read()).done) { /* Drain bytes already sent before rotation. */ } }
+    catch (error) { if (streamDeadline.aborted) throw error; }
+    assert.equal(streamDeadline.aborted, false, "rotation disconnects the old event stream without waiting for the turn");
+    assert.equal((await fetch(`${origin}/chat/${linkId}`)).status, 200);
+    assert.equal((await fetch(privateUrl)).status, 404, "the old chat link no longer works");
+    assert.equal((await fetch(debugUrl)).status, 404, "the old debug link no longer works");
+    assert.equal((await fetch(`${origin}/share/${oldId}/public-example/index.html`)).status, 404);
+    assert.equal(await (await fetch(`${origin}/share/${linkId}/public-example/index.html`)).text(), "<h1>Unpublished edit</h1>");
+    assert.equal((await webFetch(`/v1/sessions/${id}/messages`, {}, oldId)).status, 404, "a known session ID does not bypass rotation");
+    assert.equal((await fetch(`${origin}/v1/sessions/${id}`)).status, 404, "session access requires the current credential");
+    assert.equal((await fetch(`${origin}/v1/sessions/${id}/messages?linkId=${linkId}`)).status, 404,
+      "other session routes do not accept the event stream query credential");
+    assert.equal((await fetch(`${eventUrl}?linkId=${oldId}`, { signal: AbortSignal.timeout(8000) })).status, 404,
+      "the old event stream URL cannot reconnect");
+    assert.deepEqual(await (await webFetch(`/v1/sessions/${id}`)).json().then(({ id, status }) => ({ id, status })), { id, status: "running" });
+    const newEvents = await fetch(`${eventUrl}?linkId=${linkId}`, { signal: AbortSignal.timeout(8000) });
+    assert.equal(newEvents.status, 200);
+    await newEvents.body.cancel();
+    rotationTurn.resolve();
+    await waitFor(async () => (await (await webFetch(`/v1/sessions/${id}`)).json()).status === "idle", "same Web turn completing after rotation");
+    assert.match(JSON.stringify(await history()), /WEB_ROTATE_ACTIVE_FIXTURE/);
+    assert.equal(await (await fetch(artifactUrl)).text(), artifactHtml, "public sharing is independent of the Web link");
+
+    const configFile = path.join(home, "config.json");
+    await writeFile(configFile, "invalid JSON");
+    await command("/web rotate-id", "Web access remains disabled.");
+    assert.equal((await fetch(`${origin}/chat/${linkId}`)).status, 404, "config write failure does not restore the revoked link");
+    assert.equal((await webFetch(`/v1/sessions/${id}`)).status, 404);
+    await writeFile(configFile, JSON.stringify(rotatedConfig));
+    await command("/web rotate-id", "Web link ID rotated.");
+    const retried = JSON.parse(await readFile(configFile, "utf8"));
+    linkId = retried.web.workspaces[localWorkspace].id;
+    assert.equal((await fetch(`${origin}/chat/${linkId}`)).status, 200, "retry restores browser access with a new link");
     send("\x04");
     await waitFor(() => exitCode !== undefined, "TUI exit with owned Web server");
     assert.equal(await finished, 0, stderr);
     assert.equal(await webListenerClosed(port), true, "TUI exit closes the Web listener");
     await waitFor(() => authenticated.size === 0, "IM exit cleanup");
-    return "TUI/Web/TUI continuation, startup rollback, scheduled tasks and progressive skill read, WeCom SDK input/reply/source delivery, WeChat SQLite/fault isolation, current model and effort, files/assets, Web/IM/scheduled artifact publication and restart, clear, preferences, stable workspace URL, and exit cleanup passed";
+    return "TUI/Web/TUI continuation, startup rollback, scheduled tasks and progressive skill read, WeCom SDK input/reply/source delivery, WeChat SQLite/fault isolation, current model and effort, files/assets, Web/IM/scheduled artifact publication and restart, clear, preferences, stable workspace URL and rotation, and exit cleanup passed";
   } catch (error) {
     try {
       const status = JSON.parse(await readFile(path.join(workspace, ".dscode/schedules.status.json"), "utf8"));
@@ -420,6 +479,7 @@ export async function verifyWebHandoff({ executable = process.execPath, args = [
     verificationError = error;
     throw error;
   } finally {
+    rotationTurn.resolve();
     try {
       child?.stdin.end();
       if (child && exitCode === undefined) {

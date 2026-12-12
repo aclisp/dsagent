@@ -43,6 +43,7 @@ Provide these TUI commands:
 | `/web [--host <address>] [--port <port>] [--url <origin>]` | Start Web with the current TUI's runtime parameters and conversation. Display the private browser URL and a QR code. |
 | `/tui` | Stop Web and resume its current conversation while keeping the TUI's own current runtime parameters. |
 | `/web status` | Show whether the service is running and, when running, its browser URL. |
+| `/web rotate-id` | Replace the workspace's saved link ID. If Web is running, revoke the old link and show the new one without stopping Web. |
 
 Use `/web` and `/tui` rather than `/handoff`, which is easily confused with the
 existing `/skill:handoff` command. These commands control the TUI-launched service;
@@ -255,12 +256,22 @@ listener and active browser connections; the URL is unavailable until another
 `/web` starts the service. Keep generated private URLs out of model history. The
 saved workspace ID is a long-lived access credential, so the URL must remain
 private. No new login system or automatic credential rotation is introduced.
+If a link leaks, run `/web rotate-id`. With Web running, this immediately closes
+old browser responses, including event streams, then saves and enables the new
+credential. A save failure leaves browser access disabled on this listener;
+retry before restarting, or the old saved credential may be reused. The
+listener, conversation, running turns, and network settings stay in place. The
+command affects only the current TUI-owned listener.
 
 The service provides HTTP. Any HTTPS endpoint is supplied by an externally
 configured reverse proxy, with its origin passed through `--url`.
 
-Access protection stays at the existing Web UI level. Rotating the page URL does
-not promise revocation of known session IDs across later handoffs.
+On a TUI-owned listener, chat, debug, and private file links use the current URL
+credential. Session API requests use `X-DSCode-Web-Key`, except that
+`GET /v1/sessions/:sessionId/events` reads `linkId` from its query string so the
+browser can use native `EventSource`. Other session routes do not accept that
+query credential. If request logging is added, redact it as well as the header
+and private link paths. Public artifact snapshot links are unaffected.
 
 ### 8. Transition and failure behavior
 

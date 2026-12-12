@@ -14,8 +14,10 @@ export interface WebPreferences {
 }
 
 export interface WebContinuationService {
-  readonly url: string;
-  readonly qr: string;
+  readonly url: string | undefined;
+  readonly qr: string | undefined;
+  /** Revoke the old credential before persisting and enabling its replacement. */
+  rotateLink(id: string, save: () => Promise<void>): Promise<void>;
   activate?(): void;
   status?(): string;
   /** Synchronously close request admission and check all runtime/job state. */
@@ -26,7 +28,7 @@ export interface WebContinuationService {
 }
 
 export interface StartWebContinuationOptions {
-  workspaceId: string;
+  linkId: string;
   network: WebPreferences;
   runtimeOptions: DSCodeRuntimeOptions;
   position: SessionPosition | null;
@@ -39,13 +41,13 @@ export interface StartWebContinuationOptions {
 
 export type WebContinuationFactory = (options: StartWebContinuationOptions) => Promise<WebContinuationService>;
 
-export function parseWebArguments(args: string): Partial<WebPreferences> | "status" {
+export function parseWebArguments(args: string): Partial<WebPreferences> | "status" | "rotate-id" {
   const tokens = args.trim() ? args.trim().split(/\s+/) : [];
-  if (tokens.length === 1 && tokens[0] === "status") return "status";
+  if (tokens.length === 1 && (tokens[0] === "status" || tokens[0] === "rotate-id")) return tokens[0];
   const result: Partial<WebPreferences> = {};
   for (let i = 0; i < tokens.length; i++) {
     const match = /^--(host|port|url)(?:=(.*))?$/.exec(tokens[i]!);
-    if (!match) throw new Error("Usage: /web [--host <address>] [--port <port>] [--url <origin>], or /web status");
+    if (!match) throw new Error("Usage: /web [--host <address>] [--port <port>] [--url <origin>], /web status, or /web rotate-id");
     const name = match[1] as keyof WebPreferences;
     const value = match[2] ?? tokens[++i];
     if (!value || value.startsWith("--")) throw new Error(`--${name} requires a value`);
@@ -71,7 +73,7 @@ function completeWebArguments(prefix: string, cwd: string) {
   const key = (pending?.[1] ?? inline?.[1]) as keyof WebPreferences | undefined;
   try {
     const completed = parseWebArguments(pending ? before.slice(0, pending.index) : before);
-    if (completed === "status" || token === "status") return null;
+    if (typeof completed === "string" || token === "status" || token === "rotate-id") return null;
     const { global, workspace } = getWebWorkspaceSettings(cwd);
     const saved = { ...global, ...workspace };
     const host = completed.host ?? saved.host ?? WEB_DEFAULTS.host;
@@ -102,6 +104,9 @@ function completeWebArguments(prefix: string, cwd: string) {
     }));
     if (!before.trim() && "status".startsWith(token)) {
       items.push({ value: `${before}status`, label: "status", description: "Show the running service and its URL" });
+    }
+    if (!before.trim() && "rotate-id".startsWith(token)) {
+      items.push({ value: `${before}rotate-id`, label: "rotate-id", description: "Replace the private Web link ID" });
     }
     return items;
   } catch {
@@ -165,6 +170,10 @@ export function webOrigin(preferences: WebPreferences): string {
 
 const REMINDER = "Web continuation is active. Run /tui before continuing here.";
 
+function generateWebWorkspaceId(): string {
+  return randomBytes(24).toString("base64url");
+}
+
 /** Owned by the CLI, independent of any one Pi session/extension instance. */
 export class WebContinuationController {
   private service: WebContinuationService | undefined;
@@ -198,6 +207,24 @@ export class WebContinuationController {
     this.current?.ctx.ui.notify(message, type);
   }
 
+  private async rotateLink(cwd: string, service: WebContinuationService | undefined): Promise<void> {
+    const id = generateWebWorkspaceId();
+    const save = () => saveWebWorkspaceSettings({ cwd, id, overrides: {} });
+    if (!service) {
+      await save();
+      this.notify("Web link ID rotated. Run /web to get the new link.");
+      return;
+    }
+    try {
+      await service.rotateLink(id, save);
+    } catch (error) {
+      throw new Error(`Web access remains disabled. Retry /web rotate-id: ${errorMessage(error)}`);
+    }
+    if (this.service === service && service.url) {
+      this.notify(`Web link ID rotated.\n${service.url}\n${service.qr}`);
+    }
+  }
+
   register(pi: ExtensionAPI, baseOptions: DSCodeRuntimeOptions): void {
     pi.registerCommand("web", {
       description: "Continue in a browser; Enter uses defaults, Space shows options",
@@ -207,16 +234,24 @@ export class WebContinuationController {
         try {
           const overrides = parseWebArguments(args);
           if (overrides === "status") {
-            this.notify(this.service ? `Web is running.\n${this.service.url}\n${this.service.status?.() ?? ""}` : "Web is stopped.");
+            this.notify(this.service
+              ? `Web is running.\n${this.service.url ?? "Browser access is disabled."}\n${this.service.status?.() ?? ""}`
+              : "Web is stopped.");
             return;
           }
           if (this.transitioning) throw new Error("A Web handoff is already in progress.");
+          if (overrides === "rotate-id") {
+            this.transitioning = true;
+            try { await this.rotateLink(this.workspace ?? this.current!.runtime.getOptions().cwd, this.service); }
+            finally { this.transitioning = false; }
+            return;
+          }
           if (this.service) {
             const requested = resolveWebPreferences(this.network!, overrides);
             if (JSON.stringify(requested) !== JSON.stringify(this.network)) {
               throw new Error("Run /tui before changing the Web service's network parameters.");
             }
-            this.notify(`Web is running.\n${this.service.url}\n${this.service.status?.() ?? ""}\n${this.service.qr}`);
+            this.notify(`Web is running.\n${this.service.url ?? "Browser access is disabled. Retry /web rotate-id."}\n${this.service.status?.() ?? ""}\n${this.service.qr ?? ""}`);
             return;
           }
           this.transitioning = true;
@@ -229,7 +264,7 @@ export class WebContinuationController {
             const runtimeOptions = runtime.getOptions();
             const { global, workspace, id, needsMigration } = getWebWorkspaceSettings(runtimeOptions.cwd);
             const network = resolveWebPreferences({ ...global, ...workspace }, overrides);
-            const workspaceId = id ?? randomBytes(24).toString("base64url");
+            const linkId = id ?? generateWebWorkspaceId();
             if (this.schedules) {
               await this.schedules.prepareEdit();
               runtime.assertIdle();
@@ -238,7 +273,7 @@ export class WebContinuationController {
             }
             let service: WebContinuationService | undefined;
             service = await this.startService({
-              workspaceId, network, position, runtimeOptions, sessionDir: runtime.sessionDir,
+              linkId, network, position, runtimeOptions, sessionDir: runtime.sessionDir,
               ...(this.schedules ? { sharedScheduler: this.schedules.sharedFor(runtimeOptions.cwd) } : {}),
               ...(sessionName ? { sessionName } : {}),
               onStopped: (error) => {
@@ -270,7 +305,7 @@ export class WebContinuationController {
             this.notify(`Web is running.\n${service.url}\n${service.status?.() ?? ""}\n${service.qr}\nRun /tui when you return.`);
             if (!id || needsMigration || Object.keys(overrides).length > 0) {
               try {
-                await saveWebWorkspaceSettings({ cwd: runtimeOptions.cwd, id: workspaceId, overrides });
+                await saveWebWorkspaceSettings({ cwd: runtimeOptions.cwd, id: linkId, overrides });
               } catch (error) {
                 this.notify(`Web is running, but its workspace settings were not saved; the browser URL may change on the next start: ${errorMessage(error)}`, "warning");
               }

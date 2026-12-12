@@ -63,7 +63,7 @@ class Element {
 // here so native scrolls and layout changes remain distinct from script writes.
 function harness() {
   const appSource = readFileSync(new URL("../static/app.js", import.meta.url), "utf8")
-    .replace(/^import .*\n/, "")
+    .replace(/^import .*\n/gm, "")
     .replace(/\nvoid boot\(\);\s*$/, "");
   const terminoSource = readFileSync(new URL("../static/termino.js", import.meta.url), "utf8")
     .replace("export function Termino", "function Termino");

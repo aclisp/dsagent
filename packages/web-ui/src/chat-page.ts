@@ -24,7 +24,9 @@ function escapeHtml(value: string): string {
   });
 }
 
-export function renderWebUiPage(template: Buffer, agentName: string): string {
+export function renderWebUiPage(template: Buffer, agentName: string, workspaceKey?: string): string {
   const escapedName = escapeHtml(agentName);
-  return template.toString("utf8").replaceAll(CHAT_AGENT_NAME_TOKEN, () => escapedName);
+  const html = template.toString("utf8").replaceAll(CHAT_AGENT_NAME_TOKEN, () => escapedName);
+  return workspaceKey === undefined ? html : html.replace("<head>", () =>
+    `<head>\n  <meta name="dscode-workspace-key" content="${escapeHtml(workspaceKey)}">`);
 }

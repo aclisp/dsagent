@@ -2,15 +2,42 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensureDSCodeUiDefaults } from "../packages/core/src/ui-defaults.ts";
+import { ensureDSCodeStartupDefaults } from "../packages/core/src/startup-defaults.ts";
 
 const temporaryDirectories: string[] = [];
+const defaultModelSettings = { defaultProvider: "deepseek", defaultModel: "deepseek-flash" };
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true })));
 });
 
-describe("DSCode UI defaults", () => {
+describe("DSCode startup defaults", () => {
+  it("sets the model and fullscreen exit defaults when creating a settings file", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
+    temporaryDirectories.push(directory);
+    await ensureDSCodeStartupDefaults(directory);
+    expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toMatchObject({
+      ...defaultModelSettings,
+      theme: "dscode-light/dscode-dark",
+      fullscreenExitOutput: "resume-hint",
+    });
+  });
+
+  it.each([
+    { settings: {}, expected: defaultModelSettings },
+    { settings: { defaultProvider: "openai" }, expected: { defaultProvider: "openai", defaultModel: "gpt-6.1-terra" } },
+    { settings: { defaultModel: "deepseek-v4-pro" }, expected: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },
+    { settings: { defaultProvider: "custom-provider" }, expected: { defaultProvider: "custom-provider", defaultModel: undefined } },
+  ])("fills missing model defaults without replacing $settings", async ({ settings, expected }) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
+    temporaryDirectories.push(directory);
+    const settingsPath = path.join(directory, "settings.json");
+    await fs.writeFile(settingsPath, JSON.stringify(settings));
+    await ensureDSCodeStartupDefaults(directory);
+    const { defaultProvider, defaultModel } = JSON.parse(await fs.readFile(settingsPath, "utf8"));
+    expect({ defaultProvider, defaultModel }).toEqual(expected);
+  });
+
   it("preserves an explicit adaptive theme and leaves existing version markers alone", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
@@ -19,14 +46,18 @@ describe("DSCode UI defaults", () => {
       quietStartup: false,
       collapseChangelog: true,
       dscodeUiDefaultsVersion: 1,
+      defaultProvider: "openai",
+      defaultModel: "custom-model",
     }));
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
     expect(settings.theme).toBe("light/dark");
     expect(settings.quietStartup).toBe(false);
     expect(settings.dscodeUiDefaultsVersion).toBe(1);
+    expect(settings.defaultProvider).toBe("openai");
+    expect(settings.defaultModel).toBe("custom-model");
     const initialized = await fs.readFile(path.join(directory, "settings.json"), "utf8");
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     expect(await fs.readFile(path.join(directory, "settings.json"), "utf8")).toBe(initialized);
   });
 
@@ -34,16 +65,17 @@ describe("DSCode UI defaults", () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ theme }));
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     const settings = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
     expect(settings).toEqual({
+      ...defaultModelSettings,
       theme,
       quietStartup: true,
       collapseChangelog: true,
       showHardwareCursor: true,
       hideThinkingBlock: true,
       tuiMode: "fullscreen",
-      fullscreenExitOutput: "transcript",
+      fullscreenExitOutput: "resume-hint",
       fullscreenScrollbar: "hidden",
     });
   });
@@ -52,15 +84,16 @@ describe("DSCode UI defaults", () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     await fs.writeFile(path.join(directory, "settings.json"), '{"quietStartup":false}\n');
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
+      ...defaultModelSettings,
       quietStartup: false,
       collapseChangelog: true,
       showHardwareCursor: true,
       theme: "dscode-light/dscode-dark",
       hideThinkingBlock: true,
       tuiMode: "fullscreen",
-      fullscreenExitOutput: "transcript",
+      fullscreenExitOutput: "resume-hint",
       fullscreenScrollbar: "hidden",
     });
   });
@@ -69,18 +102,19 @@ describe("DSCode UI defaults", () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-ui-"));
     temporaryDirectories.push(directory);
     const contents = `${JSON.stringify({
+      ...defaultModelSettings,
       theme: "light",
       quietStartup: true,
       collapseChangelog: false,
       showHardwareCursor: false,
       hideThinkingBlock: false,
       tuiMode: "regular",
-      fullscreenExitOutput: "resume-hint",
+      fullscreenExitOutput: "transcript",
       fullscreenScrollbar: "always",
       dscodeUiDefaultsVersion: 2,
     })}\n`;
     await fs.writeFile(path.join(directory, "settings.json"), contents);
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     expect(await fs.readFile(path.join(directory, "settings.json"), "utf8")).toBe(contents);
   });
 
@@ -93,15 +127,16 @@ describe("DSCode UI defaults", () => {
       showHardwareCursor: false,
       dscodeUiDefaultsVersion: 2,
     }));
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
+      ...defaultModelSettings,
       theme: "dscode-light/dscode-dark",
       quietStartup: false,
       collapseChangelog: true,
       showHardwareCursor: false,
       hideThinkingBlock: true,
       tuiMode: "fullscreen",
-      fullscreenExitOutput: "transcript",
+      fullscreenExitOutput: "resume-hint",
       fullscreenScrollbar: "hidden",
       dscodeUiDefaultsVersion: 2,
     });
@@ -114,15 +149,16 @@ describe("DSCode UI defaults", () => {
       path.join(directory, "settings.json"),
       '{"theme":"catppuccin","quietStartup":true,"showHardwareCursor":true}\n',
     );
-    await ensureDSCodeUiDefaults(directory);
+    await ensureDSCodeStartupDefaults(directory);
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
+      ...defaultModelSettings,
       theme: "catppuccin",
       quietStartup: true,
       collapseChangelog: true,
       showHardwareCursor: true,
       hideThinkingBlock: true,
       tuiMode: "fullscreen",
-      fullscreenExitOutput: "transcript",
+      fullscreenExitOutput: "resume-hint",
       fullscreenScrollbar: "hidden",
     });
   });

@@ -13,6 +13,7 @@ import { renderWebUiPage } from "./chat-page.ts";
 import { readWebAsset } from "./web-assets.ts";
 import { prepareBackgroundServices, type WebBackgroundServices } from "./background-services.ts";
 import { registerFileRoutes } from "./files.ts";
+import type { ContinuationAccess } from "./continuation-access.ts";
 import {
   assertValidScheduleTimezone,
   resolveConfiguredTimezone,
@@ -29,6 +30,7 @@ export interface CreateWebUiServerOptions
   onChatProviderStarted?: (providerId: string) => void;
   /** Browser-only embedding, without background services. */
   continuationMode?: boolean;
+  continuationAccess?: ContinuationAccess;
   deferBackgroundServices?: boolean;
   strictBackgroundStartup?: boolean;
   sharedScheduler?: WorkspaceScheduler | null;
@@ -47,7 +49,7 @@ export async function createWebUiServer(
     timezone,
     chatProviders,
     onChatProviderStarted,
-    continuationMode, deferBackgroundServices, strictBackgroundStartup, sharedScheduler,
+    continuationMode, continuationAccess, deferBackgroundServices, strictBackgroundStartup, sharedScheduler,
     coordinationDirectory, onBackgroundServices, onBackgroundNotice,
     initialPosition,
     ...httpAdapterOptions
@@ -68,37 +70,41 @@ export async function createWebUiServer(
     scheduledTaskWorkspaces: continuationMode || sharedScheduler === null ? [] : [firstWorkspaceId],
     onSessionControl: control => { sessionControl = control; httpAdapterOptions.onSessionControl?.(control); },
   });
+  continuationAccess?.register(server);
   await server.register(multipart);
-  registerFileRoutes(server, options.workspaces, { maxUploadBytes });
+  const resolveWorkspace = (id: string) => continuationAccess
+    ? continuationAccess.matches(id) ? firstWorkspacePath : undefined
+    : options.workspaces[id];
+  registerFileRoutes(server, options.workspaces, { maxUploadBytes, resolveWorkspace });
   artifacts.registerRoutes(server);
 
-  // Pages are served only with a configured workspace id, which is also the secret
-  // credential. The friendly chat owns /chat; the raw terminal remains at /debug.
+  // In continuation mode the URL credential does not identify the live workspace.
+  const workspaceKey = continuationAccess ? firstWorkspaceId : undefined;
   server.get<{ Params: { workspaceId: string } }>(
     "/chat/:workspaceId",
     async (request, reply) => {
-      if (!options.workspaces[request.params.workspaceId]) {
+      if (!resolveWorkspace(request.params.workspaceId)) {
         return reply.code(404).send({ error: "workspace_not_found" });
       }
       const html = await readWebAsset("chat.html");
       return reply
         .header("Referrer-Policy", "no-referrer")
         .type("text/html; charset=utf-8")
-        .send(renderWebUiPage(html, chatAgentName));
+        .send(renderWebUiPage(html, chatAgentName, workspaceKey));
     },
   );
 
   server.get<{ Params: { workspaceId: string } }>(
     "/debug/:workspaceId",
     async (request, reply) => {
-      if (!options.workspaces[request.params.workspaceId]) {
+      if (!resolveWorkspace(request.params.workspaceId)) {
         return reply.code(404).send({ error: "workspace_not_found" });
       }
       const html = await readWebAsset("index.html");
       return reply
         .header("Referrer-Policy", "no-referrer")
         .type("text/html; charset=utf-8")
-        .send(renderWebUiPage(html, chatAgentName));
+        .send(renderWebUiPage(html, chatAgentName, workspaceKey));
     },
   );
 
@@ -130,6 +136,11 @@ export async function createWebUiServer(
   server.get("/app.js", async (_request, reply) => {
     const script = await readWebAsset("app.js");
     return reply.type("text/javascript; charset=utf-8").send(script);
+  });
+
+  server.get("/web-client.js", async (_request, reply) => {
+    const script = await readWebAsset("web-client.js");
+    return reply.type("application/javascript; charset=utf-8").send(script);
   });
 
   server.get("/style.css", async (_request, reply) => {

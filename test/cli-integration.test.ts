@@ -384,45 +384,62 @@ describe("DSCode Pi integration", () => {
     });
   }, 15_000);
 
-  it.skipIf(process.platform === "win32")("masks the API key in the interactive /login flow", async () => {
+  it.skipIf(process.platform === "win32").each(["file", "keyring"])("masks the API key and applies DSCode defaults after /login (%s)", async (mode) => {
     const key = "test-login-secret-not-for-display";
-    const terminal = ptyInvocation(process.execPath, [path.resolve("dist/bundle/cli.js"),
-      "--provider", "deepseek", "--model", "deepseek-flash", "--no-mcp", "--no-session", "--no-approve",
-    ]);
-    const child = spawn(terminal.command, terminal.args, {
-      cwd: root,
-      env: { ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: "file",
-        DEEPSEEK_API_KEY: "startup-only-key", PI_OFFLINE: "1", TERM: "xterm-256color" },
-    });
-    let output = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
-    child.on("error", (error) => { output += error.message; });
-    child.stdin.on("error", (error) => { output += error.message; });
-    const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
-    const send = (text: string) => child.stdin.write(`${JSON.stringify({ text })}\n`);
-    const screen = () => stripVTControlCharacters(output);
+    const keyringPath = path.join(root, "mock-keyring.json");
+    const authPath = path.join(root, "auth.json");
+    const start = () => spawnTui(process.execPath, ["--import", path.resolve("test/fixtures/keyring-preload.mjs"),
+      path.resolve("dist/bundle/cli.js"), "--no-mcp", "--no-session", "--no-approve",
+    ], root, { ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: mode,
+      DSCODE_TEST_KEYRING_FILE: keyringPath, PI_OFFLINE: "1", TERM: "xterm-256color" });
+    const tui = start();
+    const send = (text: string) => tui.child.stdin.write(`${JSON.stringify({ text })}\n`);
+    const screen = () => stripVTControlCharacters(tui.output());
+    const wait = (text: string) => vi.waitFor(() => expect(screen()).toContain(text), { timeout: 5_000 });
     try {
-      await vi.waitFor(() => expect(screen()).toContain("DeepSeek Flash"), { timeout: 5_000 });
-      send("/login deepseek\r");
-      await vi.waitFor(() => expect(screen()).toContain("Enter DeepSeek API key"), { timeout: 5_000 });
-      const beforeTyping = output.length;
+      await wait("No models available");
+      send("/login\r");
+      await wait("Select a model provider");
+      send("\r"); // DeepSeek is the first provider.
+      await wait("Enter DeepSeek API key");
+      const beforeTyping = tui.output().length;
       send(key);
       await vi.waitFor(() => {
-        const typed = stripVTControlCharacters(output.slice(beforeTyping));
+        const typed = stripVTControlCharacters(tui.output().slice(beforeTyping));
         expect(typed.includes(key) || /•{8,}/u.test(typed), "API key input was not rendered").toBe(true);
       }, { timeout: 3_000 });
       expect(screen()).not.toContain(key);
       send("\r");
-      await vi.waitFor(() => expect(screen()).toContain("Saved API key for DeepSeek"), { timeout: 5_000 });
-      expect(JSON.parse(await fs.readFile(path.join(root, "auth.json"), "utf8"))).toMatchObject({
-        deepseek: { type: "api_key", key },
+      await wait("Saved API key for DeepSeek");
+      send("/status\r");
+      await wait("DSCode status");
+      expect(screen().split("DSCode status").at(-1)).toContain("deepseek/deepseek-flash · max");
+      expect(JSON.parse(await fs.readFile(path.join(root, "settings.json"), "utf8"))).toMatchObject({
+        defaultProvider: "deepseek", defaultModel: "deepseek-flash",
       });
+      if (mode === "file") {
+        expect(JSON.parse(await fs.readFile(authPath, "utf8"))).toMatchObject({ deepseek: { type: "api_key", key } });
+      } else {
+        expect(JSON.parse(await fs.readFile(keyringPath, "utf8"))).toMatchObject({ type: "api_key", key });
+        await expect(fs.stat(authPath)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      send("/quit\r");
+      expect((await tui.closed).exitCode).toBe(0);
     } finally {
-      child.stdin.end();
-      await closed;
+      tui.child.stdin.end();
+      await tui.closed;
     }
     expect(screen()).not.toContain(key);
+
+    const restarted = start();
+    try {
+      await vi.waitFor(() => expect(stripVTControlCharacters(restarted.output())).toContain("DeepSeek Flash · max effort"), { timeout: 5_000 });
+      restarted.child.stdin.write(`${JSON.stringify({ text: "/quit\r" })}\n`);
+      expect((await restarted.closed).exitCode).toBe(0);
+    } finally {
+      restarted.child.stdin.end();
+      await restarted.closed;
+    }
   }, 20_000);
 
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("authenticates model requests with the configured keyring (%s)", async (entry) => {
@@ -598,11 +615,8 @@ describe("DSCode Pi integration", () => {
     }
   }, 15_000);
 
-  it.skipIf(process.platform === "win32")("uses the profile model at startup without pinning it on /resume", async () => {
+  it.skipIf(process.platform === "win32").each(["", "--continue", "-c"])("uses the new profile's default model at startup (%j) without pinning it on /resume", async (flag) => {
     const cwd = await fs.realpath(root);
-    await fs.writeFile(path.join(root, "settings.json"), JSON.stringify({
-      defaultProvider: "deepseek", defaultModel: "deepseek-flash", cacheWarming: "off",
-    }));
     const sessions = path.join(root, "sessions");
     await fs.mkdir(sessions);
     const timestamp = new Date().toISOString();
@@ -610,8 +624,7 @@ describe("DSCode Pi integration", () => {
       { type: "model_change", id: "01", parentId: null, timestamp, provider: "deepseek", modelId: "deepseek-v4-pro" },
       { type: "thinking_level_change", id: "02", parentId: "01", timestamp, thinkingLevel: "low" },
       { type: "message", id: "03", parentId: "02", timestamp, message: { role: "user", content: "previous conversation", timestamp: Date.now() } }];
-    await fs.writeFile(path.join(sessions, "history.jsonl"), entries.map(e => JSON.stringify(e)).join("\n") + "\n");
-    const tui = spawnTui(process.execPath, [path.resolve("src/cli.ts"), "--no-mcp", "--no-approve"], cwd, {
+    const tui = spawnTui(process.execPath, [path.resolve("src/cli.ts"), "--no-mcp", "--no-approve", ...(flag ? [flag] : [])], cwd, {
       ...isolatedRuntimeEnvironment(root, root), DSCODE_HOME: root, DSCODE_CREDENTIALS_STORE: "file",
       DEEPSEEK_API_KEY: "test-only-key", PI_OFFLINE: "1", TERM: "xterm-256color",
     });
@@ -619,6 +632,8 @@ describe("DSCode Pi integration", () => {
     const wait = (text: string) => vi.waitFor(() => expect(stripVTControlCharacters(tui.output())).toContain(text), { timeout: 5000 });
     try {
       await wait("DeepSeek Flash · max effort");
+      // Make a session available to /resume only after the empty workspace has started.
+      await fs.writeFile(path.join(sessions, "history.jsonl"), entries.map(e => JSON.stringify(e)).join("\n") + "\n");
       send("/resume\r");
       await wait("› previous conversation");
       send("\r");
@@ -631,9 +646,9 @@ describe("DSCode Pi integration", () => {
   }, 20_000);
 
   it.each([
-    { flag: "--continue", defaults: {} },
-    { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" } },
-  ])("uses Flash without history, then restores the saved selection with $flag", async ({ flag, defaults }) => {
+    { flag: "--continue", defaults: {}, initialModel: "deepseek-flash" },
+    { flag: "-c", defaults: { defaultProvider: "deepseek", defaultModel: "deepseek-v4-pro" }, initialModel: "deepseek-v4-pro" },
+  ])("uses the startup default without history, then restores the saved selection with $flag", async ({ flag, defaults, initialModel }) => {
     const selections: unknown[] = [];
     server = http.createServer(async (request, response) => {
       const chunks: Buffer[] = [];
@@ -649,7 +664,7 @@ describe("DSCode Pi integration", () => {
     await fs.writeFile(settingsPath, JSON.stringify({ cacheWarming: "off", ...defaults }));
     const otherWorkspace = path.join(root, "other-workspace");
     await fs.mkdir(otherWorkspace);
-    for (const flags of [[flag], ["-c", "--model", "deepseek-v4-pro", "--effort", "low"],
+    for (const flags of [[flag], ["-c", "--model", "deepseek-flash", "--effort", "low"],
       ["--continue"], ["-c", "--effort", "high"], [flag, "-C", otherWorkspace]]) {
       const result = await spawnCapture(process.execPath, ["src/cli.ts", "-C", root, "--base-url", `http://127.0.0.1:${port}`,
         "--no-tools", "--no-mcp", "--no-extensions", "--no-approve", ...flags, "-p", "Check selection"], {
@@ -658,7 +673,7 @@ describe("DSCode Pi integration", () => {
       expect(result.exitCode, result.stderr).toBe(0);
       if (selections.length === 1) {
         const { defaultProvider, defaultModel } = JSON.parse(await fs.readFile(settingsPath, "utf8"));
-        expect({ defaultProvider, defaultModel }).toEqual(defaults);
+        expect({ defaultProvider, defaultModel }).toEqual({ defaultProvider: "deepseek", defaultModel: initialModel });
       }
       if (flags.includes("--model")) {
         // The next process has no credentials for its profile default. Only the session's
@@ -667,8 +682,8 @@ describe("DSCode Pi integration", () => {
           defaultProvider: "anthropic", defaultModel: "claude-opus-5-5", defaultThinkingLevel: "max" }));
       }
     }
-    expect(selections).toEqual([["deepseek-flash", "max"], ["deepseek-v4-pro", "low"],
-      ["deepseek-v4-pro", "low"], ["deepseek-v4-pro", "high"], ["deepseek-flash", "max"]]);
+    expect(selections).toEqual([[initialModel, "max"], ["deepseek-flash", "low"],
+      ["deepseek-flash", "low"], ["deepseek-flash", "high"], ["deepseek-v4-pro", "max"]]);
   }, 15_000);
 
   it.each(["src/cli.ts", "dist/bundle/cli.js"])("respects saved effort and explicit overrides through %s", async (entry) => {

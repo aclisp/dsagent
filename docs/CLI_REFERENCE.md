@@ -15,6 +15,9 @@ dscode -C ./my-project
 
 From a source checkout, use `pnpm dev -C ./my-project` instead.
 
+DSCode fills in missing model defaults in global `settings.json` without overwriting existing
+values. The default provider is `deepseek`, and its default model is `deepseek-flash`.
+
 In the terminal UI (TUI), run `/login` to choose a provider. When starting a new session without
 an explicit model selection, Pi uses the saved default model if available, or chooses from the
 available models. Use `/model` to change the current model, or override the startup choice with
@@ -114,10 +117,10 @@ LAN, use your host's LAN address in the browser origin:
 ```
 
 Keep the generated URL private; it grants access. For remote access, use an HTTPS reverse
-proxy and pass its origin with `--url`. `/web` also starts the workspace scheduler and any
-configured WeCom/WeChat channels; `/tui` stops them. Browser requests can prompt for approval;
-IM and scheduled tasks cannot obtain new approvals. See the
-[Web UI guide](../packages/web-ui/README.md#temporary-service-from-the-tui) and
+proxy and pass its origin with `--url`.
+
+Browser requests can prompt for approval; IM and scheduled tasks cannot obtain new approvals.
+See the [Web UI guide](../packages/web-ui/README.md#temporary-service-from-the-tui) and
 [handoff networking notes](decisions/0007-tui-web-session-handoff.md#6-networking-and-persistent-preferences).
 
 ## Extensions and automation

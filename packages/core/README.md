@@ -10,8 +10,8 @@ runtime.
 The runtime uses Pi's native MCP, codemode, and tool-search extensions.
 Default tools are `read`, `exec_command`, `write_stdin`, `apply_patch`, and `codemode`.
 When network access and DeepSeek credentials are available, `web_search` and `web_fetch` are registered
-as deferred tools for every chat provider. They are not active by default and do not add their
-definitions to codemode's description. Discover them with codemode's `searchTools()` or
+as deferred tools for every chat provider. They are not active by default.
+Discover them with codemode's `searchTools()` or
 `describeTool()`, then call `tools.web_search()` or `tools.web_fetch()`. Native `tool_search` can
 also load them as direct tools on demand. Both use the configured DeepSeek service and normal
 tool permissions; `--tools` selects initially active tools without disabling deferred calls,
