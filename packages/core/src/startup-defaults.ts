@@ -7,7 +7,6 @@ interface DSCodePiSettings {
   defaultModel?: string;
   theme?: string;
   quietStartup?: boolean | "header";
-  radiusIntroShown?: boolean;
   collapseChangelog?: boolean;
   showHardwareCursor?: boolean;
   hideThinkingBlock?: boolean;
@@ -44,11 +43,6 @@ export async function ensureDSCodeStartupDefaults(agentDirectory: string): Promi
   }
   if (settings.quietStartup === undefined) {
     settings.quietStartup = true;
-    changed = true;
-  }
-  // Pi's fullscreen Radius intro can intercept input after DSCode is ready.
-  if (settings.radiusIntroShown === undefined) {
-    settings.radiusIntroShown = true;
     changed = true;
   }
   if (settings.collapseChangelog === undefined) {

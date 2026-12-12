@@ -19,7 +19,6 @@ describe("DSCode startup defaults", () => {
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toMatchObject({
       ...defaultModelSettings,
       theme: "dscode-light/dscode-dark",
-      radiusIntroShown: true,
       fullscreenExitOutput: "resume-hint",
     });
   });
@@ -72,7 +71,6 @@ describe("DSCode startup defaults", () => {
       ...defaultModelSettings,
       theme,
       quietStartup: true,
-      radiusIntroShown: true,
       collapseChangelog: true,
       showHardwareCursor: true,
       hideThinkingBlock: true,
@@ -90,7 +88,6 @@ describe("DSCode startup defaults", () => {
     expect(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"))).toEqual({
       ...defaultModelSettings,
       quietStartup: false,
-      radiusIntroShown: true,
       collapseChangelog: true,
       showHardwareCursor: true,
       theme: "dscode-light/dscode-dark",
@@ -108,7 +105,6 @@ describe("DSCode startup defaults", () => {
       ...defaultModelSettings,
       theme: "light",
       quietStartup: true,
-      radiusIntroShown: false,
       collapseChangelog: false,
       showHardwareCursor: false,
       hideThinkingBlock: false,
@@ -136,7 +132,6 @@ describe("DSCode startup defaults", () => {
       ...defaultModelSettings,
       theme: "dscode-light/dscode-dark",
       quietStartup: false,
-      radiusIntroShown: true,
       collapseChangelog: true,
       showHardwareCursor: false,
       hideThinkingBlock: true,
@@ -159,7 +154,6 @@ describe("DSCode startup defaults", () => {
       ...defaultModelSettings,
       theme: "catppuccin",
       quietStartup: true,
-      radiusIntroShown: true,
       collapseChangelog: true,
       showHardwareCursor: true,
       hideThinkingBlock: true,
