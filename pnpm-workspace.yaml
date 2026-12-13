@@ -15,15 +15,15 @@ catalog:
   '@earendil-works/pi-tui': 1.10.0
   '@earendil-works/pi-mcp': 1.10.0
   '@fastify/cors': 11.4.3
-  '@fastify/multipart': 10.1.9
+  '@fastify/multipart': 10.1.10
   '@modelcontextprotocol/sdk': 1.32.2
   '@napi-rs/keyring': 2.1.2
   '@wecom/aibot-node-sdk': 1.0.7
   '@types/node': 22.19.19
   '@types/proper-lockfile': 4.1.4
-  croner: 11.0.1
+  croner: 11.1.0
   esbuild: 0.28.2
-  fastify: 5.12.8
+  fastify: 5.12.9
   marked: 18.0.11
   picocolors: 1.1.1
   proper-lockfile: 4.1.2

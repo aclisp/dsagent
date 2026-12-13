@@ -25,8 +25,8 @@ catalogs:
       specifier: 11.4.3
       version: 11.4.3
     '@fastify/multipart':
-      specifier: 10.1.9
-      version: 10.1.9
+      specifier: 10.1.10
+      version: 10.1.10
     '@modelcontextprotocol/sdk':
       specifier: 1.32.2
       version: 1.32.2
@@ -46,14 +46,14 @@ catalogs:
       specifier: 1.0.7
       version: 1.0.7
     croner:
-      specifier: 11.0.1
-      version: 11.0.1
+      specifier: 11.1.0
+      version: 11.1.0
     esbuild:
       specifier: 0.28.2
       version: 0.28.2
     fastify:
-      specifier: 5.12.8
-      version: 5.12.8
+      specifier: 5.12.9
+      version: 5.12.9
     marked:
       specifier: 18.0.11
       version: 18.0.11
@@ -215,7 +215,7 @@ importers:
         version: 11.4.3
       fastify:
         specifier: 'catalog:'
-        version: 5.12.8
+        version: 5.12.9
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -249,16 +249,16 @@ importers:
         version: 11.4.3
       '@fastify/multipart':
         specifier: 'catalog:'
-        version: 10.1.9
+        version: 10.1.10
       '@wecom/aibot-node-sdk':
         specifier: 'catalog:'
         version: 1.0.7(debug@4.4.3)
       croner:
         specifier: 'catalog:'
-        version: 11.0.1
+        version: 11.1.0
       fastify:
         specifier: 'catalog:'
-        version: 5.12.8
+        version: 5.12.9
       marked:
         specifier: 'catalog:'
         version: 18.0.11
@@ -638,8 +638,8 @@ packages:
   '@fastify/merge-json-schemas@0.2.1':
     resolution: {integrity: sha512-OA3KGBCy6KtIvLf8DINC5880o5iBlDX4SxzLQS8HorJAbqluzLRn80UXU0bxZn7UOFhFgpRJDasfwn9nG4FG4A==}
 
-  '@fastify/multipart@10.1.9':
-    resolution: {integrity: sha512-zAQfAo9m9e6uENaPsYuNgcNptxn9DgQnASZXgNK9gQwJVP6IdV2rBGPLc6Y8SSAYWoWoCFhya5OajO8QD5fKOQ==}
+  '@fastify/multipart@10.1.10':
+    resolution: {integrity: sha512-/36Q/ZaSXAqbYDwHyR7FlylT3Bx/ScOV5aqVSoHfkKRqdstw5N4zAIoIv6LOuQddmm50jPcvDFuSimZGqVZb4A==}
 
   '@fastify/proxy-addr@5.1.0':
     resolution: {integrity: sha512-INS+6gh91cLUjB+PVHfu1UqcB76Sqtpyp7bnL+FYojhjygvOPA9ctiD/JDKsyD9Xgu4hUhCSJBPig/w7duNajw==}
@@ -1282,8 +1282,8 @@ packages:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
     engines: {node: '>= 0.10'}
 
-  croner@11.0.1:
-    resolution: {integrity: sha512-/fmHcoczPy5cMcmJ6ex7J7LAwb545V1dNmRrdDGP3hwStg/06IYP56YgBySCSdWGDz2PJYQyDukaR8b8R5o2HA==}
+  croner@11.1.0:
+    resolution: {integrity: sha512-M22AqGQpnUb35pzV2lu0VNH4M0DzUrcqzkI71K8u6OtbVmkIWH4Jkb+2jwqi1kAooaNezm5AbErJizspj6k4qw==}
     engines: {node: '>=18.0'}
 
   cross-spawn@7.0.6:
@@ -1433,8 +1433,8 @@ packages:
   fastify-plugin@6.0.0:
     resolution: {integrity: sha512-fZOty7z3O7vOliF6d8bHE3wiEh1KcNnKEQensSgTk9C1DvN6nRLS++XVd86v33Hw/8u9Un8A1zDrQ8ujcQDHEg==}
 
-  fastify@5.12.8:
-    resolution: {integrity: sha512-moP8exb2sCHLUbJkwp+I6C0padhy4D8lp0SdmzY7HhSdZuqm7O/u3o2aq7u8okaQ//33QDzj3G/u+FsSdB8Qzw==}
+  fastify@5.12.9:
+    resolution: {integrity: sha512-xyRcl5HTE58OhsiIVJv6spliW8tS8dRkBTrty6C39fFzFE2yx3hh1GFlEajmBTMzI9GPaPRw5M2p6iKy4c9PZg==}
 
   fastq@1.20.1:
     resolution: {integrity: sha512-GGToxJ/w1x32s/D2EKND7kTil4n8OVk/9mycTc4VDza13lOvpUZTGX3mFSCtV9ksdGBVzvsyAVLM6mHFThxXxw==}
@@ -2640,7 +2640,7 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  '@fastify/multipart@10.1.9':
+  '@fastify/multipart@10.1.10':
     dependencies:
       '@fastify/busboy': 3.2.0
       '@fastify/deepmerge': 3.2.1
@@ -3158,7 +3158,7 @@ snapshots:
       object-assign: 4.1.1
       vary: 1.1.2
 
-  croner@11.0.1: {}
+  croner@11.1.0: {}
 
   cross-spawn@7.0.6:
     dependencies:
@@ -3338,7 +3338,7 @@ snapshots:
 
   fastify-plugin@6.0.0: {}
 
-  fastify@5.12.8:
+  fastify@5.12.9:
     dependencies:
       '@fastify/ajv-compiler': 4.0.5
       '@fastify/error': 4.2.0
