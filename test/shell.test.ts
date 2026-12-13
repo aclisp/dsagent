@@ -1,3 +1,4 @@
+import syncFs from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +22,7 @@ describe("Windows PowerShell preparation", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     await fs.rm(root, { recursive: true, force: true });
   });
@@ -68,6 +70,35 @@ describe("Windows PowerShell preparation", () => {
     await executable(programFiles, "PowerShell", "7", "pwsh.exe");
     vi.stubEnv("PATH", `"${path.dirname(first)}"${path.delimiter}${path.dirname(second)}`);
     expect(windowsPowerShellCommand("echo hi").command).toBe(first);
+  });
+
+  function denyStat() {
+    vi.spyOn(syncFs, "statSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("Access denied"), { code: "EACCES" });
+    });
+  }
+
+  it.each(["", "Microsoft.PowerShell_8wekyb3d8bbwe"])("accepts a Store alias under WindowsApps/%s despite stat EACCES", async (pkg) => {
+    vi.stubEnv("LOCALAPPDATA", root);
+    const alias = await executable(root, "Microsoft", "WindowsApps", pkg, "pwsh.exe");
+    const legacy = await executable(root, "bin", "powershell.exe");
+    vi.stubEnv("PATH", [path.dirname(alias), path.dirname(legacy)].join(path.delimiter));
+    denyStat();
+    expect(windowsPowerShellCommand("echo hi").command).toBe(alias);
+    vi.stubEnv("DSCODE_SHELL", alias);
+    denyStat();
+    expect(windowsPowerShellCommand("echo hi", "native-sandbox").command).toBe(alias);
+  });
+
+  it("skips inaccessible aliases and ordinary files with stat EACCES", async () => {
+    vi.stubEnv("LOCALAPPDATA", root);
+    const missing = path.join(root, "Microsoft", "WindowsApps");
+    const ordinary = await executable(root, "bin", "pwsh.exe");
+    const installed = await executable(programFiles, "PowerShell", "7", "pwsh.exe");
+    vi.stubEnv("PATH", [missing, path.dirname(ordinary)].join(path.delimiter));
+    denyStat();
+    denyStat();
+    expect(windowsPowerShellCommand("echo hi").command).toBe(installed);
   });
 
   it("finds installed PowerShell 7 before falling back to Windows PowerShell on PATH", async () => {
