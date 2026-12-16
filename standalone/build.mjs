@@ -15,7 +15,7 @@ const host = hostPlatform();
 if (!Object.hasOwn(targets, host)) {
   throw new Error(`Unsupported standalone build host ${host}; supported: ${Object.keys(targets).join(", ")}.`);
 }
-if (Bun.version !== "1.3.14") throw new Error("Use Bun 1.3.14; upgrade together with standalone validation.");
+if (Bun.version !== "1.4.5") throw new Error("Use Bun 1.4.5; upgrade together with standalone validation.");
 const args = process.argv.slice(2);
 if (args.length !== 0 && (args.length !== 2 || args[0] !== "--target" || !Object.hasOwn(targets, args[1]))) {
   throw new Error(`Usage: bun standalone/build.mjs [--target ${Object.keys(targets).join("|")}]`);
