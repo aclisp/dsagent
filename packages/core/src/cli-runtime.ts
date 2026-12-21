@@ -14,6 +14,7 @@ import { createDSCodePiBuiltins, installMcpCredentialGuard } from "./pi-builtins
 import { parseSupportedProviderId, type SupportedProviderId } from "./providers.ts";
 import { parseRuntimeArgs, printDSCodeHelp } from "./runtime-options.ts";
 import { installDSCodeRuntimeBranding } from "./runtime-branding.ts";
+import { SessionPermissions } from "./session-permissions.ts";
 import { ensureDSCodeStartupDefaults } from "./startup-defaults.ts";
 import { getDSCodeThemePaths } from "./themes.ts";
 import { createTerminalResume } from "./terminal-resume.ts";
@@ -96,6 +97,7 @@ export async function runDSCode(rawArgs: string[], cliOptions: DSCodeCliOptions 
   try {
     await main([...getDSCodeThemePaths().flatMap((themePath) => ["--theme", themePath]), ...parsed.piArgs], {
       extensionFactories: [...await createDSCodePiBuiltins(parsed.options), createDSCodeExtension(parsed.options, {
+        sessionPermissions: new SessionPermissions(agentDirectory, parsed.accessOverrides),
         ...(terminalResume ? { terminalResume } : {}),
         ...(webContinuation ? { webContinuation } : {}),
         ...(schedules ? { schedules } : {}),

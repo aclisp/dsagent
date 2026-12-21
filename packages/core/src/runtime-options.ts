@@ -53,8 +53,11 @@ export interface DSCodeRuntimeOptions {
   projectTrusted?: boolean;
 }
 
+export type SessionAccess = Pick<DSCodeRuntimeOptions, "permission" | "sandbox" | "network">;
+
 export interface ParsedRuntimeArgs {
   options: DSCodeRuntimeOptions;
+  accessOverrides: Partial<SessionAccess>;
   piArgs: string[];
   modelPinned: boolean;
   help: boolean;
@@ -82,9 +85,9 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
   let promptContract = promptContractSchema.parse(
     process.env.DSCODE_PROMPT_CONTRACT ?? "engineering",
   );
-  let permission = permissionSchema.parse(process.env.DSCODE_PERMISSION ?? "auto");
-  let sandbox = sandboxModeSchema.parse(process.env.DSCODE_SANDBOX ?? (isStandalone ? "danger-full-access" : "workspace-write"));
-  let network = false;
+  const accessOverrides: Partial<SessionAccess> = {};
+  if (process.env.DSCODE_PERMISSION !== undefined) accessOverrides.permission = permissionSchema.parse(process.env.DSCODE_PERMISSION);
+  if (process.env.DSCODE_SANDBOX !== undefined) accessOverrides.sandbox = sandboxModeSchema.parse(process.env.DSCODE_SANDBOX);
   let activeTools: string[] | undefined;
   let toolsExplicit = false;
   let noTools = false;
@@ -119,13 +122,13 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
     } else if (flag === "--prompt-contract") {
       promptContract = promptContractSchema.parse(takeValue());
     } else if (flag === "--permission") {
-      permission = permissionSchema.parse(takeValue());
+      accessOverrides.permission = permissionSchema.parse(takeValue());
     } else if (flag === "--sandbox") {
-      sandbox = sandboxModeSchema.parse(takeValue());
-    } else if (flag === "--network") {
-      network = true;
+      accessOverrides.sandbox = sandboxModeSchema.parse(takeValue());
+    } else if (flag === "--network" || flag === "--no-network") {
+      accessOverrides.network = flag === "--network";
     } else if (flag === "--yes" || flag === "-y") {
-      permission = "full";
+      accessOverrides.permission = "full";
       yolo = true;
     } else if (flag === "--effort" || flag === "--thinking") {
       effort = takeValue();
@@ -195,9 +198,9 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
       ...(explicitEffort !== undefined ? { effort: explicitEffort } : {}),
       transport,
       promptContract,
-      permission,
-      sandbox,
-      network,
+      permission: accessOverrides.permission ?? "auto",
+      sandbox: accessOverrides.sandbox ?? (isStandalone ? "danger-full-access" : "workspace-write"),
+      network: accessOverrides.network ?? false,
       activeTools,
       toolsExplicit,
       noTools,
@@ -205,6 +208,7 @@ export function parseRuntimeArgs(argv: string[]): ParsedRuntimeArgs {
       ...(noSkills ? { noSkills: true } : {}),
       ...(additionalSkillPaths.length ? { additionalSkillPaths } : {}),
     },
+    accessOverrides,
     piArgs: forwarded,
     modelPinned,
     help,
@@ -239,7 +243,7 @@ DSCode options:
   --no-tools                       Disable all tools and MCP, regardless of argument order
   --permission <mode>              ask|auto|full (full grants host + network)
   --sandbox <mode>                 read-only|workspace-write|danger-full-access
-  --network                        Enable command network access and web tools for this run
+  --network, --no-network          Set the session's base command and web tool network access
   -y, --yes                        YOLO: trust project, skip approvals, allow host + network
 
 Session and editor features:

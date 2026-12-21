@@ -102,6 +102,8 @@ and [Windows sandbox guide](WINDOWS_SANDBOX.md).
 you can also grant a command network or host access once or for the session. Use `-y` only in
 a trusted workspace: it trusts project resources, skips approvals, and disables the sandbox.
 
+The TUI restores the session’s permission mode, sandbox, and network settings on resume.
+
 ## Web handoff
 
 Use `/web` to continue the selected saved conversation in a browser, `/web status` to check

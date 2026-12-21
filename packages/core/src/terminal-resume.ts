@@ -2,10 +2,9 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseArgs, type Args, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatProgramResume, formatProgramResumeClear, type ProgramResumeCommand } from "@earendil-works/pi-tui";
-import type { PermissionMode } from "./config.ts";
 import { isDSCodeChild } from "./dscode-command.ts";
 import { isSupportedProviderId, providerEnvironmentKey } from "./providers.ts";
-import type { DSCodeRuntimeOptions, ParsedRuntimeArgs } from "./runtime-options.ts";
+import type { DSCodeRuntimeOptions, ParsedRuntimeArgs, SessionAccess } from "./runtime-options.ts";
 import { DEFAULT_DEEPSEEK_BASE_URL, getStoredDeepSeekBaseUrl } from "./settings.ts";
 
 // These overrides have no equivalent CLI flag. Dropping them could change policy or profile.
@@ -21,7 +20,7 @@ function canReplay(pi: Args, options: DSCodeRuntimeOptions): boolean {
     options.baseUrl === (getStoredDeepSeekBaseUrl() ?? DEFAULT_DEEPSEEK_BASE_URL);
 }
 
-function resumeCommand(ctx: ExtensionContext, permission: PermissionMode, options: DSCodeRuntimeOptions,
+function resumeCommand(ctx: ExtensionContext, access: SessionAccess, options: DSCodeRuntimeOptions,
   pi: Args, home: string, launchCwd: string): ProgramResumeCommand | undefined {
   const manager = ctx.sessionManager;
   const file = manager.getSessionFile();
@@ -38,9 +37,9 @@ function resumeCommand(ctx: ExtensionContext, permission: PermissionMode, option
   const id = manager.getSessionId();
   const byId = path.dirname(file) === directory && /^[a-z0-9][a-z0-9_-]*$/i.test(id) && file.endsWith(`_${id}.jsonl`);
   const argv = ["dscode", "--agent-dir", home, "--session-dir", directory,
-    "--session", byId ? id : file, "--permission", permission, "--sandbox", options.sandbox,
+    "--session", byId ? id : file, "--permission", access.permission, "--sandbox", access.sandbox,
     "--transport", options.transport, "--prompt-contract", options.promptContract, "--provider", provider, "--model", model];
-  if (options.network) argv.push("--network");
+  argv.push(access.network ? "--network" : "--no-network");
   if (options.noMcp) argv.push("--no-mcp");
   if (options.noTools) argv.push("--no-tools");
   else if (options.toolsExplicit && options.activeTools.length) argv.push("--tools", options.activeTools.join(","));
@@ -53,7 +52,7 @@ function resumeCommand(ctx: ExtensionContext, permission: PermissionMode, option
 }
 
 export interface TerminalResume {
-  refresh(ctx: ExtensionContext, permission: PermissionMode): void;
+  refresh(ctx: ExtensionContext, access: SessionAccess): void;
   clear(): void;
   stop(fromSignal: boolean): void;
 }
@@ -85,10 +84,10 @@ export function createTerminalResume(token: string | undefined, parsed: ParsedRu
   }
   function onContinue() { report(registered, true); }
   const resume: TerminalResume = {
-    refresh(ctx, permission) {
+    refresh(ctx, access) {
       if (ctx.mode !== "tui" || stopped) return;
       registrations.set(ctx.sessionManager, resume);
-      report(resumeCommand(ctx, permission, parsed.options, pi, home, launchCwd));
+      report(resumeCommand(ctx, access, parsed.options, pi, home, launchCwd));
     },
     clear: () => report(),
     stop(fromSignal) {

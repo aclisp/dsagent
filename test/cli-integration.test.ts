@@ -192,7 +192,7 @@ describe("DSCode Pi integration", () => {
     const env = { ...isolatedRuntimeEnvironment(root, root), DSCODE_CREDENTIALS_STORE: "file",
       DEEPSEEK_API_KEY: "test-only-key", PI_OFFLINE: "1", TERM: "xterm-256color", OSC7577_TOKEN: "fixture-resume-token",
       DSCODE_TEST_NODE: process.execPath, DSCODE_TEST_ENTRY: entry };
-    async function quitAndReadResumeHint(command: string, args: string[]): Promise<string> {
+    async function quitAndReadResumeHint(command: string, args: string[], changePermission = false): Promise<string> {
       const terminal = ptyInvocation(command, args);
       const child = spawn(terminal.command, terminal.args, { cwd: launchCwd, env });
       let output = "";
@@ -203,6 +203,15 @@ describe("DSCode Pi integration", () => {
       const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
       try {
         await waitForTui(() => output);
+        const send = (text: string) => child.stdin.write(`${JSON.stringify({ text: text + "\r" })}\n`);
+        if (changePermission) {
+          send("/permissions ask");
+          await vi.waitFor(() => expect(stripVTControlCharacters(output)).toContain("Permission mode: ask"));
+        }
+        send("/permissions");
+        await vi.waitFor(() => expect(stripVTControlCharacters(output)).toContain("permission: ask"));
+        expect(stripVTControlCharacters(output)).toContain("sandbox: read-only");
+        expect(stripVTControlCharacters(output)).toContain("network: enabled");
         child.stdin.write(`${JSON.stringify({ text: "/quit\r" })}\n`);
         await vi.waitFor(() => expect(child.exitCode).not.toBeNull(), { timeout: 5_000 });
         expect(await closed, output).toBe(0);
@@ -218,8 +227,10 @@ describe("DSCode Pi integration", () => {
     }
 
     const hint = await quitAndReadResumeHint(process.execPath, [entry, "-C", workspace,
-      "--agent-dir", profile, "--session", id, "--no-mcp", "--no-approve"]);
+      "--agent-dir", profile, "--session", id, "--no-mcp", "--no-approve",
+      "--permission", "full", "--sandbox", "read-only", "--network"], true);
     expect(hint).toContain(`--session ${id}`);
+    expect(hint).not.toMatch(/--permission|--sandbox|--network/);
     const reopened = await quitAndReadResumeHint("/bin/sh", ["-c",
       `dscode() { exec "$DSCODE_TEST_NODE" "$DSCODE_TEST_ENTRY" "$@"; }; ${hint}`]);
     expect(reopened).toBe(hint);
@@ -304,6 +315,19 @@ describe("DSCode Pi integration", () => {
       await tui.last("clear");
       await tui.quit();
       expect(tui.reports().at(-1)?.kind).toBe("clear");
+    }, 15_000);
+
+    it("reports restored access to the terminal even without launch overrides", async () => {
+      const first = await launch(["--session", id, "--permission", "full", "--sandbox", "danger-full-access", "--network"]);
+      await first.quit();
+      const second = await open(["-C", cwd, "--agent-dir", profile, "--session", id, "--no-mcp", "--no-approve"],
+        base, { HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin", PI_OFFLINE: "1" });
+      const report = await second.last("resume");
+      if (report.kind !== "resume") throw new Error("Missing resume command");
+      expect(report.argv[report.argv.indexOf("--permission") + 1]).toBe("full");
+      expect(report.argv[report.argv.indexOf("--sandbox") + 1]).toBe("danger-full-access");
+      expect(report.argv).toContain("--network");
+      await second.quit();
     }, 15_000);
 
     it("uses the absolute path for an external transcript", async () => {
