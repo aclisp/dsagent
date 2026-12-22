@@ -77,7 +77,14 @@ async function buildPlatform({ platform, target, aot }) {
     const audit = { inputs: new Set(), excluded: new Set(), adapted: new Set() };
     const result = await Bun.build({
       entrypoints: [entry, worker, codemodeWorker],
-      compile: { outfile: path.join(work, name), target, aot, autoloadBunfig: false, autoloadDotenv: false, autoloadTsconfig: false, autoloadPackageJson: false },
+      compile: {
+        outfile: path.join(work, name), target, aot,
+        // PE resources require a Windows host and a numeric version (no SemVer suffixes).
+        ...(platform === "windows-x64" && host === platform ? {
+          windows: { title: "DSCode", description: "DSCode", publisher: "DSCode", version: version.split(/[-+]/, 1)[0] },
+        } : {}),
+        autoloadBunfig: false, autoloadDotenv: false, autoloadTsconfig: false, autoloadPackageJson: false,
+      },
       target: "bun", minify: { syntax: true, whitespace: true, identifiers: false },
       naming: { asset: "[name].[ext]" },
       define: { DSCODE_STANDALONE: "true", DSCODE_BUILD_VERSION: JSON.stringify(buildVersion) },

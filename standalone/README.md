@@ -77,6 +77,8 @@ Artifacts are written to `dist/standalone/<platform>/` for JIT or `dist/standalo
 
 Standalone `--version` includes the first seven characters of the build's Git commit, for example `1.8.1+g8929bce`. Staged changes, unstaged changes, or non-ignored untracked files at build time add `.dirty`, as in `1.8.1+g8929bce.dirty`. If the commit is unavailable, it prints just the package version, as the npm CLI does.
 
+Native Windows builds (JIT and AOT) set the executable's file description, product name, and company name to `DSCode` for Task Manager and Explorer. The PE version uses the numeric package version (for example `1.15.0.0`). Windows acceptance checks these fields on the relocated executable. Cross-builds retain Bun's default resources because writing them requires Windows APIs.
+
 The GitHub release workflow builds and validates each platform on a native runner, then attaches `dscode-v<version>-<platform>.tar.gz` (Windows: `dscode-v<version>-windows-x64.zip`) to the release alongside the independent container publication. Each archive contains the executable and its SHA-256 file. Windows CI also validates the relocated executable before a release. Failed standalone jobs can be retried with GitHub Actions' **Re-run failed jobs**; uploading replaces an existing asset with the same name.
 
 The macOS executable currently uses ad-hoc signing; Linux and Windows executables are unsigned. Developer ID signing, notarization, Authenticode signing, and installer scripts are outside this implementation.

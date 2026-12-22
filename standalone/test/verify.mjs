@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -186,6 +186,17 @@ try {
       ? `${version}${version.includes("+") ? "." : "+"}g${gitCommit.slice(0, 7)}${gitDirty ? ".dirty" : ""}`
       : version;
     assert.equal(result.stdout.trim(), expected);
+  });
+  if (windows && metadata.host === metadata.platform) await check("Windows executable version resources", () => {
+    const info = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "(Get-Item -LiteralPath './dscode.exe').VersionInfo | Select-Object FileDescription, ProductName, CompanyName, FileVersion, ProductVersion | ConvertTo-Json -Compress",
+    ], { cwd: scratch, encoding: "utf8" }));
+    // Bun expands the package's three numeric components to a four-part PE version.
+    const version = `${metadata.version.split(/[-+]/, 1)[0]}.0`;
+    assert.deepEqual(info, {
+      FileDescription: "DSCode", ProductName: "DSCode", CompanyName: "DSCode",
+      FileVersion: version, ProductVersion: version,
+    });
   });
   await check("ignores Bun project runtime configuration", async () => {
     await fs.writeFile(path.join(scratch, "bunfig.toml"), 'preload = ["./must-not-load.js"]\n');
