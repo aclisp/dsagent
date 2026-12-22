@@ -343,14 +343,21 @@ export function stripFakeCursorHighlight(line: string): string {
   )}`;
 }
 
-function providerAutocomplete(current: AutocompleteProvider): AutocompleteProvider {
+export function providerAutocomplete(current: AutocompleteProvider): AutocompleteProvider {
   return {
     ...(current.triggerCharacters ? { triggerCharacters: current.triggerCharacters } : {}),
     async getSuggestions(lines, cursorLine, cursorCol, options) {
       const suggestions = await current.getSuggestions(lines, cursorLine, cursorCol, options);
       if (!suggestions) return null;
       const text = lines[cursorLine]?.slice(0, cursorCol) ?? "";
-      return { ...suggestions, items: scopeLoginSuggestions(text, suggestions.items) };
+      const items = scopeLoginSuggestions(text, suggestions.items);
+      // Pi drops the trigger on insertion. Keep a literal leading @ distinct
+      // from DSCode's hand-typed @image.png attachment syntax.
+      return { ...suggestions, items: items.map((item) =>
+        item.trigger === "@" && item.value.startsWith("@@")
+          ? { ...item, value: `@./${item.value.slice(1)}` }
+          : item,
+      ) };
     },
     applyCompletion: (lines, cursorLine, cursorCol, item, prefix) =>
       current.applyCompletion(lines, cursorLine, cursorCol, item, prefix),

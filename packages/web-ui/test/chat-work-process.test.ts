@@ -197,6 +197,7 @@ it("renders matching result text live and from history, even with structured con
 const image = { type: "image", mimeType: "image/png", data: "AAAA" };
 it.each([
   { name: "read", result: { content: [{ type: "text", text: "Read image file [image/png]" }, image], structuredContent: image }, expected: "Read image file [image/png]" },
+  { name: "read", result: { content: [{ type: "text", text: "Read image file shots/a.png [image/png]" }, image], structuredContent: image }, expected: "Read image file shots/a.png [image/png]" },
   { name: "example", result: { content: [image], structuredContent: image }, expected: "图片结果" },
   { name: "example", result: { content: [{ type: "text", text: "" }], structuredContent: { count: 3 } }, expected: '{\n  "count": 3\n}' },
 ])("displays $expected for $name", ({ name, result, expected }) => {
