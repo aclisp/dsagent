@@ -129,6 +129,20 @@ const env = {
   DEEPSEEK_API_KEY: "offline-fixture", NO_PROXY: "127.0.0.1,localhost",
 };
 const results = [];
+function powershell(script) {
+  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    `$ErrorActionPreference = 'Stop'; ${script}`,
+  ], {
+    env: { ...process.env, DSCODE_TEST_EXE: path.join(scratch, executable) },
+    encoding: "utf8", timeout: 10_000,
+  }).trim();
+}
+async function processName(pid) {
+  if (windows) return powershell(`(Get-Process -Id ${pid}).ProcessName`).toLowerCase();
+  if (process.platform === "linux") return (await fs.readFile(`/proc/${pid}/comm`, "utf8")).trim();
+  // macOS sandbox-exec replaces itself with the CLI, keeping the same PID.
+  return execFileSync("/bin/ps", ["-p", String(pid), "-o", "ucomm="], { encoding: "utf8", timeout: 5_000 }).trim();
+}
 function run(name, args, rpc = false, tui = false, forbidNativeExtraction = false) {
   const exe = path.join(scratch, binaryName(name));
   // On macOS, deny access to both the checkout and build outputs. PATH has no
@@ -146,8 +160,7 @@ function run(name, args, rpc = false, tui = false, forbidNativeExtraction = fals
     const timer = setTimeout(() => { timedOut = true; terminatePty(child); }, windows ? 60_000 : 20_000);
     child.stdout.on("data", chunk => {
       stdout += chunk;
-      if (rpc === true && stdout.includes('"id":"probe-state"')) child.stdin.end();
-      if (typeof rpc === "object") {
+      if (rpc) {
         // Revisit complete records only once, across split pipe chunks.
         const lines = stdout.split("\n");
         while ((rpc.seen ?? 0) < lines.length - 1) {
@@ -160,8 +173,7 @@ function run(name, args, rpc = false, tui = false, forbidNativeExtraction = fals
     child.stderr.on("data", chunk => { stderr += chunk; });
     child.once("error", error => { stderr += error.message; });
     child.once("close", code => { clearTimeout(timer); resolve({ code, timedOut, stdout, stderr }); });
-    if (rpc === true) child.stdin.write('{"id":"probe-state","type":"get_state"}\n');
-    else if (typeof rpc === "object") for (const request of rpc.start) child.stdin.write(JSON.stringify(request)+"\n");
+    if (rpc) for (const request of rpc.start) child.stdin.write(JSON.stringify(request)+"\n");
     else if (!tui) child.stdin.end();
   });
 }
@@ -188,9 +200,11 @@ try {
     assert.equal(result.stdout.trim(), expected);
   });
   if (windows && metadata.host === metadata.platform) await check("Windows executable version resources", () => {
-    const info = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "(Get-Item -LiteralPath './dscode.exe').VersionInfo | Select-Object FileDescription, ProductName, CompanyName, FileVersion, ProductVersion | ConvertTo-Json -Compress",
-    ], { cwd: scratch, encoding: "utf8" }));
+    // The relocated path contains quotes and brackets. Avoid PowerShell's provider path resolution.
+    const info = JSON.parse(powershell(
+      "[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:DSCODE_TEST_EXE) | " +
+      "Select-Object FileDescription, ProductName, CompanyName, FileVersion, ProductVersion | ConvertTo-Json -Compress",
+    ));
     // Bun expands the package's three numeric components to a four-part PE version.
     const version = `${metadata.version.split(/[-+]/, 1)[0]}.0`;
     assert.deepEqual(info, {
@@ -336,11 +350,22 @@ try {
     }
   });
   await check("RPC get_state and EOF", async () => {
-    const result = await run("dscode", [...base, "--mode", "rpc"], true);
+    let identityCheck;
+    const result = await run("dscode", [...base, "--mode", "rpc"], {
+      start: [{ id: "probe-state", type: "get_state" }],
+      onEvent(event, child) {
+        if (event.id !== "probe-state" || identityCheck) return;
+        if (!event.success) return child.stdin.end();
+        // Keep stdin open until the OS has inspected this live, initialized process.
+        identityCheck = check("OS process name is dscode", async () => {
+          assert.equal(await processName(child.pid), "dscode");
+        }).finally(() => child.stdin.end());
+      },
+    });
+    await identityCheck;
     assert.equal(result.timedOut, false, result.stderr);
     assert.equal(result.code, 0, result.stderr);
-    const events = result.stdout.trim().split("\n").map(line => JSON.parse(line));
-    assert.ok(events.some(event => event.id === "probe-state" && event.success));
+    assert.ok(identityCheck, "Missing successful get_state response");
   });
   for (const tool of [
     {name:"read",args:{path:"image.png"}},
