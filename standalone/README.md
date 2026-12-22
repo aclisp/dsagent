@@ -1,11 +1,11 @@
 # Standalone dscode
 
 Production build entry point for macOS arm64, Linux x86_64, and the Windows 11 x64 preview. The executable includes Bun and requires no Node.js, Bun, or node_modules installation.
-See [ADR-0003](../docs/decisions/0003-standalone-cli.md) for product scope. The build script explicitly rejects other platforms; Linux and Windows use Bun's x64 baseline targets.
+See [ADR-0003](../docs/decisions/0003-standalone-cli.md) for product scope. The build script explicitly rejects other platforms; Linux and Windows releases use Bun's x64 baseline targets.
 
 ## Build and validate
 
-The build machine needs Node.js **26.x**, pnpm **12.x**, the project dependencies, and Bun **1.4.5**; macOS builds also use the system `codesign`:
+The build machine needs Node.js **26.x**, pnpm **12.x**, the project dependencies, and Bun **1.5.0**; macOS builds also use the system `codesign`:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -29,6 +29,20 @@ pnpm build:standalone --target windows-x64
 node standalone/test/verify.mjs /absolute/path/to/copied/linux-x64
 ```
 
+### Experimental native AOT
+
+Default builds, `pnpm check:standalone`, and releases use JIT. To try Bun's ahead-of-time compiler without `trim`, build on the target machine and validate the separate AOT artifact:
+
+```sh
+pnpm build:standalone --aot
+# Use linux-x64 or windows-x64 instead on those hosts.
+node standalone/test/verify.mjs dist/standalone/aot/darwin-arm64
+```
+
+`--aot` builds only the host platform, even on macOS. An explicit `--target` must match the host. AOT uses the native Bun target, not the x64 baseline release target. CI builds and tests all three AOT variants on their respective native runners and saves `standalone-aot-<platform>` artifacts separately from JIT. AOT artifacts are not published to GitHub Releases.
+
+### Bundled tools and build inputs
+
 Cross-compilation downloads and caches the target Bun runtime from the npm registry. On networks where `registry.npmjs.org` is unreachable, point `BUN_COMPILE_TARGET_TARBALL_URL` at a mirror of `@oven/bun-<target>` (for example npmmirror) and build the matching target explicitly with `--target`.
 
 The build also embeds pinned `fd` 10.5.0 and `rg` 15.2.0 binaries for the target platform, with their license notices. Downloads occur on the build host and are checked against SHA-256 hashes in `tools-build.mjs`. For offline builds, set `DSCODE_TOOL_ARCHIVES` to an absolute directory containing the original release archives named in that module (`.tar.gz`, or Windows MSVC `.zip`); the same checksums apply. Linux tools use the musl builds. Cross-building Windows on macOS/Linux requires `unzip`; native Windows builds use the system `tar.exe`.
@@ -47,11 +61,13 @@ This standalone-only command accepts no other arguments, reports each tool's res
 
 Run the extraction and upgrade checks with `node --test standalone/test/tools-install.test.mjs`. The compiled acceptance suite verifies that ordinary startup preserves older managed tools and that the explicit command upgrades them offline, and also exercises pi's `find`/`grep` tools and `exec_command` with an isolated home and restricted PATH.
 
-Artifacts are written to `dist/standalone/<platform>/` (`darwin-arm64`, `linux-x64`, or `windows-x64`):
+### Artifacts
+
+Artifacts are written to `dist/standalone/<platform>/` for JIT or `dist/standalone/aot/<platform>/` for AOT (`darwin-arm64`, `linux-x64`, or `windows-x64`):
 
 - `dscode` (Windows: `dscode.exe`): the only file needed to run the CLI, relocatable to any directory. Missing bundled tools are extracted into DSCode's home at runtime. Sizes vary with the pinned runtime and dependencies; see `build.json`.
 - `dscode.sha256` (Windows: `dscode.exe.sha256`): SHA-256 checksum file.
-- `build.json`: package version, Git commit and dirty state (when available), build host, target, size, dependency removal, and adapter records.
+- `build.json`: package version, Git commit and dirty state (when available), build host, target, `aot` flag, size, dependency removal, and adapter records.
 - `verification.json`: runtime acceptance results, generated only after validation; rebuilding removes the previous report.
 
 ```sh
