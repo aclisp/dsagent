@@ -15,6 +15,8 @@ pnpm check:standalone
 
 On macOS arm64, `pnpm build:standalone` builds **all three** targets. Linux x86_64 and Windows x64 build only their native target by default; the macOS artifact requires macOS `codesign`.
 
+Each successful compilation reports Bun warnings and counts known and unexpected warnings separately. Warnings do not fail the build. Review unexpected diagnostics before adding a code, file suffix, source snippet, and rationale to `standalone/diagnostics.mjs`. Remove obsolete entries when upgrading dependencies.
+
 To build just one target on this Mac:
 
 ```sh
