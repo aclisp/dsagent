@@ -9,6 +9,7 @@ import { webAssetPaths } from "./web-assets.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const piDist = path.dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
 const aiDist = path.dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-ai")));
+const mcpDist = path.dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-mcp")));
 const tuiDist = path.dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-tui")));
 const codemodeDist = realpathSync(path.resolve(piDist, "../../pi-codemode/dist"));
 
@@ -26,6 +27,7 @@ export async function buildCliBundle({
   const origins = new Map([
     [piDist, ["piOrigin", "@earendil-works/pi-coding-agent"]],
     [aiDist, ["aiOrigin", "@earendil-works/pi-ai"]],
+    [mcpDist, ["mcpOrigin", "@earendil-works/pi-mcp"]],
     [tuiDist, ["tuiOrigin", "@earendil-works/pi-tui"]],
     [codemodeDist, ["codemodeOrigin", "@earendil-works/pi-codemode"]],
   ]);

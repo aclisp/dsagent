@@ -16,12 +16,23 @@ export class SessionAccessController {
   private readonly networkCommands = new Set<string>();
   private readonly hostCommands = new Set<string>();
 
-  private readonly baseSandbox: SandboxMode;
-  private readonly baseNetwork: boolean;
+  private baseSandbox: SandboxMode;
+  private baseNetwork: boolean;
 
   constructor(baseSandbox: SandboxMode, baseNetwork: boolean) {
     this.baseSandbox = baseSandbox;
     this.baseNetwork = baseNetwork;
+  }
+
+  get base(): EffectiveAccess {
+    return { sandbox: this.baseSandbox, network: this.baseNetwork };
+  }
+
+  reset({ sandbox, network }: EffectiveAccess): void {
+    this.baseSandbox = sandbox;
+    this.baseNetwork = network;
+    this.networkCommands.clear();
+    this.hostCommands.clear();
   }
 
   effective(permission: PermissionMode): EffectiveAccess {

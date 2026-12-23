@@ -8,24 +8,12 @@ import { createHash } from "node:crypto";
 import { piAdapter, PI_VERSION } from "./pi-adapter.mjs";
 import { prepareTools, toolVersions } from "./tools-build.mjs";
 import { webAssetPaths } from "../scripts/web-assets.mjs";
-import { targets, hostPlatform, binaryName } from "./platforms.mjs";
+import { buildPlan, hostPlatform, binaryName } from "./platforms.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const host = hostPlatform();
-if (!Object.hasOwn(targets, host)) {
-  throw new Error(`Unsupported standalone build host ${host}; supported: ${Object.keys(targets).join(", ")}.`);
-}
-if (Bun.version !== "1.3.14") throw new Error("Use Bun 1.3.14; upgrade together with standalone validation.");
-const args = process.argv.slice(2);
-if (args.length !== 0 && (args.length !== 2 || args[0] !== "--target" || !Object.hasOwn(targets, args[1]))) {
-  throw new Error(`Usage: bun standalone/build.mjs [--target ${Object.keys(targets).join("|")}]`);
-}
-// This Mac can cross-build all targets. Other hosts keep their native default
-// because producing our signed macOS artifact requires macOS codesign.
-const platforms = args.length ? [args[1]] : host === "darwin-arm64" ? Object.keys(targets) : [host];
-if (platforms.includes("darwin-arm64") && process.platform !== "darwin") {
-  throw new Error("Build the macOS target on macOS to apply its required ad-hoc signature.");
-}
+if (Bun.version !== "1.5.0") throw new Error("Use Bun 1.5.0; upgrade together with standalone validation.");
+const plan = buildPlan(process.argv.slice(2), host);
 const pi = fs.realpathSync(path.dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))));
 const tui = fs.realpathSync(path.dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-tui"))));
 const piPackage = path.join(pi, "../package.json");
@@ -45,12 +33,11 @@ const buildVersion = gitCommit
   : version;
 const photon = createRequire(path.join(pi, "index.js")).resolve("@silvia-odwyer/photon-node");
 
-for (const platform of platforms) await buildPlatform(platform);
+for (const build of plan) await buildPlatform(build);
 
-async function buildPlatform(platform) {
-  const target = targets[platform];
+async function buildPlatform({ platform, target, aot }) {
   const name = binaryName("dscode", platform);
-  const out = path.join(root, "dist/standalone", platform);
+  const out = path.join(root, "dist/standalone", aot ? "aot" : "", platform);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "dscode-standalone-build-"));
   const previousCwd = process.cwd();
   try {
@@ -90,7 +77,14 @@ async function buildPlatform(platform) {
     const audit = { inputs: new Set(), excluded: new Set(), adapted: new Set() };
     const result = await Bun.build({
       entrypoints: [entry, worker, codemodeWorker],
-      compile: { outfile: path.join(work, name), target, autoloadBunfig: false, autoloadDotenv: false, autoloadTsconfig: false, autoloadPackageJson: false },
+      compile: {
+        outfile: path.join(work, name), target, aot,
+        // PE resources require a Windows host and a numeric version (no SemVer suffixes).
+        ...(platform === "windows-x64" && host === platform ? {
+          windows: { title: "DSCode", description: "DSCode", publisher: "DSCode", version: version.split(/[-+]/, 1)[0] },
+        } : {}),
+        autoloadBunfig: false, autoloadDotenv: false, autoloadTsconfig: false, autoloadPackageJson: false,
+      },
       target: "bun", minify: { syntax: true, whitespace: true, identifiers: false },
       naming: { asset: "[name].[ext]" },
       define: { DSCODE_STANDALONE: "true", DSCODE_BUILD_VERSION: JSON.stringify(buildVersion) },
@@ -112,7 +106,7 @@ async function buildPlatform(platform) {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     fs.writeFileSync(path.join(out, `${name}.sha256`), `${sha256}  ${name}\n`);
     fs.writeFileSync(path.join(out, "build.json"), JSON.stringify({ version, gitCommit, gitDirty, pi: PI_VERSION, bun: Bun.version,
-      platform, target, host, bytes: bytes.length, sha256, tools: toolVersions,
+      platform, target, host, aot, bytes: bytes.length, sha256, tools: toolVersions,
       nativeModules: [...audit.inputs].filter(file => file.endsWith(".node")).map(file => path.relative(path.join(tui, ".."), file).replaceAll("\\", "/")).sort(),
       inputs: audit.inputs.size, excluded: [...audit.excluded].sort(), adapted: [...audit.adapted].sort(),
     }, null, 2) + "\n");

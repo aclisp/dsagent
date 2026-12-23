@@ -1,8 +1,20 @@
 import { constants } from "node:fs";
-import { access, open, readFile } from "node:fs/promises";
+import { access, lstat, open, readFile } from "node:fs/promises";
 import { createReadToolDefinition, detectSupportedImageMimeTypeFromFile } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { renderCollapsibleToolResult, renderToolCall } from "./tool-ui.ts";
+
+async function checkReadable(path: string): Promise<void> {
+  try {
+    await access(path, constants.R_OK);
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+    // Pi tries another spelling on ENOENT. Only a missing entry, not a
+    // dangling symlink, should let it select a different file.
+    await lstat(path);
+    throw new Error(error.message, { cause: error });
+  }
+}
 
 // Bun 1.3.14 leaks the descriptor when a FileHandle is closed after createReadStream().
 async function* readFileChunks(path: string, { signal }: { signal?: AbortSignal }): AsyncIterable<Uint8Array> {
@@ -31,7 +43,7 @@ export function createDSCodeReadTool(cwd: string): ReturnType<typeof createReadT
   return {
     ...createReadToolDefinition(cwd, {
       operations: {
-        access: (path) => access(path, constants.R_OK),
+        access: checkReadable,
         readFile,
         detectImageMimeType: detectSupportedImageMimeTypeFromFile,
         createReadStream: readFileChunks,

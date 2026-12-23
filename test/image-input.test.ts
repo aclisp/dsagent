@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CombinedAutocompleteProvider, Editor, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   detectImageMimeType,
@@ -9,6 +10,7 @@ import {
   extractLocalImageInput,
   registerLocalImageInput,
 } from "../packages/core/src/image-input.ts";
+import { providerAutocomplete } from "../packages/core/src/tui-experience.ts";
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZBv8AAAAASUVORK5CYII=",
@@ -56,6 +58,27 @@ describe("DSCode TUI image input", () => {
     expect(result.images).toHaveLength(1);
     expect(result.text).toContain("请解释");
     expect(result.text).not.toContain(`@"${imagePath}"`);
+  });
+
+  it("distinguishes a completed literal @ filename from a typed @ attachment", async () => {
+    const directory = await createTemporaryDirectory();
+    const literal = path.join(directory, "@demo.png");
+    const ordinary = path.join(directory, "demo.png");
+    await Promise.all([literal, ordinary].map((file) => writeFile(file, ONE_PIXEL_PNG)));
+
+    const pi = new CombinedAutocompleteProvider([], directory);
+    const editor = new Editor({ requestRender() {} } as TUI, {} as EditorTheme);
+    editor.setAutocompleteProvider(providerAutocomplete({
+      getSuggestions: async () => ({ prefix: "@de", items: [{ value: "@@demo.png", label: "@demo.png", trigger: "@" }] }),
+      applyCompletion: (...args) => pi.applyCompletion(...args),
+    }));
+    editor.setText("inspect @de");
+    editor.handleInput("\t");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(editor.getText()).toBe("inspect ./@demo.png ");
+    expect((await extractLocalImageInput(editor.getText(), directory)).paths).toEqual([literal]);
+    expect((await extractLocalImageInput("inspect @demo.png", directory)).paths).toEqual([ordinary]);
   });
 
   it("numbers multiple pasted images without exposing their local paths", async () => {

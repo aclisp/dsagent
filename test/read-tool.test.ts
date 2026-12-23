@@ -85,6 +85,21 @@ describe("DSCode read presentation", () => {
     }
   });
 
+  it.skipIf(process.platform === "win32")("only tries alternate spellings when the exact entry is missing", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-read-path-"));
+    try {
+      const tool = createDSCodeReadTool(root);
+      const name = "@my\u3000file.txt";
+      const read = () => tool.execute("read-path", { path: name }, undefined, undefined, { cwd: root } as ExtensionToolContext);
+      await fs.writeFile(path.join(root, "@my file.txt"), "alternate");
+      expect((await read()).content[0]).toMatchObject({ text: "alternate" });
+      await fs.symlink("missing", path.join(root, name));
+      await expect(read()).rejects.toThrow(/ENOENT/);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("displays a CRLF file without extra rows and preserves its contents", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "dscode-read-crlf-"));
     try {

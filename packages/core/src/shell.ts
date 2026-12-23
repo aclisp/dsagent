@@ -111,6 +111,21 @@ function existingFile(candidate: string): string | undefined {
 function isFile(candidate: string): boolean {
   try {
     return fs.statSync(candidate).isFile();
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EACCES" && isStorePwshAlias(candidate);
+  }
+}
+
+// Store aliases can fail stat even when launchable (nodejs/node#36790, Pi 28bea006be).
+function isStorePwshAlias(candidate: string): boolean {
+  const local = process.env.LOCALAPPDATA;
+  if (!local || path.basename(candidate).toLowerCase() !== "pwsh.exe") return false;
+  const windowsApps = path.resolve(local, "Microsoft", "WindowsApps").toLowerCase();
+  const dir = path.dirname(path.resolve(candidate)).toLowerCase();
+  if (dir !== windowsApps && path.dirname(dir) !== windowsApps) return false;
+  try {
+    fs.accessSync(candidate, fs.constants.F_OK);
+    return true;
   } catch {
     return false;
   }

@@ -56,6 +56,7 @@ import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
 import { executeSandboxedCommand, sandboxDescription, sandboxShellName, sandboxShellSyntax } from "./sandbox.ts";
 import type { ShellSyntax } from "./shell.ts";
 import { registerSessionCommands } from "./session-commands.ts";
+import type { SessionPermissions } from "./session-permissions.ts";
 import { getSessionPosition, type DSCodeSessionRuntime } from "./session-handoff.ts";
 import type { WebContinuationController } from "./web-continuation.ts";
 import { formatStatusReport } from "./status.ts";
@@ -150,6 +151,7 @@ const applyPatchParameters = Type.Object({
 
 export interface DSCodeExtensionHooks {
   terminalResume?: TerminalResume;
+  sessionPermissions?: SessionPermissions;
   webContinuation?: WebContinuationController;
   scheduledTasks?: boolean;
   schedules?: InteractiveScheduler;
@@ -191,6 +193,8 @@ export function createDSCodeExtension(
       let lastAgentFailed = false;
       let sessionPartition = Promise.resolve();
       const access = new SessionAccessController(options.sandbox, options.network);
+      const sessionAccess = () => ({ permission, ...access.base });
+      const refreshResume = (ctx: ExtensionContext) => hooks.terminalResume?.refresh(ctx, sessionAccess());
       const effectiveAccess = (): EffectiveAccess => access.effective(permission);
       let currentContext: ExtensionContext;
       const sessionRuntime: DSCodeSessionRuntime = {
@@ -210,7 +214,7 @@ export function createDSCodeExtension(
           providerId: parseSupportedProviderId(currentContext.model?.provider ?? options.providerId),
           modelId: currentContext.model?.id ?? options.modelId,
           effort: pi.getThinkingLevel(),
-          permission,
+          ...sessionAccess(),
           activeTools: [...pi.getActiveTools()],
           toolsExplicit: true,
           projectTrusted: currentContext.isProjectTrusted(),
@@ -224,7 +228,9 @@ export function createDSCodeExtension(
           }
           if (snapshot.effort !== undefined) pi.setThinkingLevel(snapshot.effort);
           permission = snapshot.permission;
-          hooks.terminalResume?.refresh(currentContext, permission);
+          access.reset(snapshot);
+          hooks.sessionPermissions?.save(pi, currentContext, sessionAccess());
+          refreshResume(currentContext);
           await webTools.sync(currentContext);
           pendingRestoredTools = snapshot.activeTools.filter((name) => !pi.getAllTools().some((tool) => tool.name === name));
           pi.setActiveTools(snapshot.noTools ? [] : snapshot.activeTools);
@@ -311,7 +317,12 @@ export function createDSCodeExtension(
 
       pi.on("session_start", async (_event, ctx) => {
         currentContext = ctx;
-        hooks.terminalResume?.refresh(ctx, permission);
+        if (hooks.sessionPermissions && ctx.mode === "tui") {
+          const state = hooks.sessionPermissions.restore(pi, ctx, options, _event.reason === "reload");
+          permission = state.permission;
+          access.reset(state);
+        }
+        refreshResume(ctx);
         const webAvailable = await webTools.sync(ctx);
         const availableSelection = (names: string[]) => names.filter((name) => !isWebTool(name) || webAvailable);
         mcpPermissions.clear();
@@ -347,7 +358,7 @@ export function createDSCodeExtension(
       });
 
       pi.on("session_info_changed", async (_event, ctx) => {
-        hooks.terminalResume?.refresh(ctx, permission);
+        refreshResume(ctx);
         await queueSessionPartition(ctx);
       });
 
@@ -361,7 +372,7 @@ export function createDSCodeExtension(
       });
 
       pi.on("agent_settled", async (_event, ctx) => {
-        hooks.terminalResume?.refresh(ctx, permission);
+        refreshResume(ctx);
         if (checkpointTurn.activeStart !== undefined) {
           checkpointTurn.lastIds = checkpoints.slice(checkpointTurn.activeStart).map((checkpoint) => checkpoint.id);
           checkpointTurn.activeStart = undefined;
@@ -390,8 +401,8 @@ export function createDSCodeExtension(
       });
 
       if (hooks.terminalResume) {
-        pi.on("message_start", (_event, ctx) => hooks.terminalResume?.refresh(ctx, permission));
-        pi.on("model_select", (_event, ctx) => hooks.terminalResume?.refresh(ctx, permission));
+        pi.on("message_start", (_event, ctx) => refreshResume(ctx));
+        pi.on("model_select", (_event, ctx) => refreshResume(ctx));
       }
 
       pi.on("before_agent_start", async (event, ctx) => {
@@ -602,10 +613,11 @@ export function createDSCodeExtension(
             if (!approved) return;
           }
           permission = parsed.data;
-          hooks.terminalResume?.refresh(ctx, permission);
+          if (hooks.sessionPermissions && ctx.mode === "tui") hooks.sessionPermissions.save(pi, ctx, sessionAccess());
+          else pi.appendEntry("dscode-permission", { permission });
+          refreshResume(ctx);
           await webTools.sync(ctx);
           updateStatus(ctx);
-          pi.appendEntry("dscode-permission", { permission });
           ctx.ui.notify(`Permission mode: ${permission}`, "info");
         },
       });

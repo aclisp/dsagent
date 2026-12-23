@@ -1,11 +1,11 @@
 # Standalone dscode
 
 Production build entry point for macOS arm64, Linux x86_64, and the Windows 11 x64 preview. The executable includes Bun and requires no Node.js, Bun, or node_modules installation.
-See [ADR-0003](../docs/decisions/0003-standalone-cli.md) for product scope. The build script explicitly rejects other platforms; Linux and Windows use Bun's x64 baseline targets.
+See [ADR-0003](../docs/decisions/0003-standalone-cli.md) for product scope. The build script explicitly rejects other platforms. Releases use native AOT targets; only Linux and Windows JIT builds use Bun's x64 baseline targets.
 
 ## Build and validate
 
-The build machine needs Node.js **26.x**, pnpm **12.x**, the project dependencies, and Bun **1.3.14**; macOS builds also use the system `codesign`:
+The build machine needs Node.js **26.x**, pnpm **12.x**, the project dependencies, and Bun **1.5.0**; macOS builds also use the system `codesign`:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -29,6 +29,20 @@ pnpm build:standalone --target windows-x64
 node standalone/test/verify.mjs /absolute/path/to/copied/linux-x64
 ```
 
+### Native AOT release builds
+
+Local builds and `pnpm check:standalone` default to JIT. To reproduce a release build with Bun's experimental ahead-of-time compiler (without `trim`), build and validate on the target machine:
+
+```sh
+pnpm build:standalone --aot
+# Use linux-x64 or windows-x64 instead on those hosts.
+node standalone/test/verify.mjs dist/standalone/aot/darwin-arm64
+```
+
+`--aot` builds only the host platform, even on macOS. An explicit `--target` must match the host. Regular CI saves Linux and Windows AOT builds as `standalone-aot-<platform>` artifacts.
+
+### Bundled tools and build inputs
+
 Cross-compilation downloads and caches the target Bun runtime from the npm registry. On networks where `registry.npmjs.org` is unreachable, point `BUN_COMPILE_TARGET_TARBALL_URL` at a mirror of `@oven/bun-<target>` (for example npmmirror) and build the matching target explicitly with `--target`.
 
 The build also embeds pinned `fd` 10.5.0 and `rg` 15.2.0 binaries for the target platform, with their license notices. Downloads occur on the build host and are checked against SHA-256 hashes in `tools-build.mjs`. For offline builds, set `DSCODE_TOOL_ARCHIVES` to an absolute directory containing the original release archives named in that module (`.tar.gz`, or Windows MSVC `.zip`); the same checksums apply. Linux tools use the musl builds. Cross-building Windows on macOS/Linux requires `unzip`; native Windows builds use the system `tar.exe`.
@@ -47,11 +61,13 @@ This standalone-only command accepts no other arguments, reports each tool's res
 
 Run the extraction and upgrade checks with `node --test standalone/test/tools-install.test.mjs`. The compiled acceptance suite verifies that ordinary startup preserves older managed tools and that the explicit command upgrades them offline, and also exercises pi's `find`/`grep` tools and `exec_command` with an isolated home and restricted PATH.
 
-Artifacts are written to `dist/standalone/<platform>/` (`darwin-arm64`, `linux-x64`, or `windows-x64`):
+### Artifacts
+
+Artifacts are written to `dist/standalone/<platform>/` for JIT or `dist/standalone/aot/<platform>/` for AOT (`darwin-arm64`, `linux-x64`, or `windows-x64`):
 
 - `dscode` (Windows: `dscode.exe`): the only file needed to run the CLI, relocatable to any directory. Missing bundled tools are extracted into DSCode's home at runtime. Sizes vary with the pinned runtime and dependencies; see `build.json`.
 - `dscode.sha256` (Windows: `dscode.exe.sha256`): SHA-256 checksum file.
-- `build.json`: package version, Git commit and dirty state (when available), build host, target, size, dependency removal, and adapter records.
+- `build.json`: package version, Git commit and dirty state (when available), build host, target, `aot` flag, size, dependency removal, and adapter records.
 - `verification.json`: runtime acceptance results, generated only after validation; rebuilding removes the previous report.
 
 ```sh
@@ -61,7 +77,9 @@ Artifacts are written to `dist/standalone/<platform>/` (`darwin-arm64`, `linux-x
 
 Standalone `--version` includes the first seven characters of the build's Git commit, for example `1.8.1+g8929bce`. Staged changes, unstaged changes, or non-ignored untracked files at build time add `.dirty`, as in `1.8.1+g8929bce.dirty`. If the commit is unavailable, it prints just the package version, as the npm CLI does.
 
-The GitHub release workflow builds and validates each platform on a native runner, then attaches `dscode-v<version>-<platform>.tar.gz` (Windows: `dscode-v<version>-windows-x64.zip`) to the release alongside the independent container publication. Each archive contains the executable and its SHA-256 file. Windows CI also validates the relocated executable before a release. Failed standalone jobs can be retried with GitHub Actions' **Re-run failed jobs**; uploading replaces an existing asset with the same name.
+Native Windows builds (JIT and AOT) set the executable's file description, product name, and company name to `DSCode` for Task Manager and Explorer. The PE version uses the numeric package version (for example `1.15.0.0`). Windows acceptance checks these fields on the relocated executable. Cross-builds retain Bun's default resources because writing them requires Windows APIs.
+
+The GitHub release workflow builds, validates, and publishes only AOT executables. Each native runner packages its verified executable and SHA-256 file from `dist/standalone/aot/<platform>/` as `dscode-v<version>-<platform>.tar.gz` (Windows: `dscode-v<version>-windows-x64.zip`). Container publication is independent. Failed standalone jobs can be retried with GitHub Actions' **Re-run failed jobs**; uploading replaces an existing asset with the same name.
 
 The macOS executable currently uses ad-hoc signing; Linux and Windows executables are unsigned. Developer ID signing, notarization, Authenticode signing, and installer scripts are outside this implementation.
 The ordinary Node distribution continues to use `pnpm build`; the npm package excludes the standalone executable.
@@ -82,7 +100,7 @@ Core differences are limited to version metadata, file credentials, skipping leg
 Direct `dscode` commands through `exec_command` relaunch the standalone executable itself with ordinary CLI arguments and independent permissions. Children can edit, run ordinary commands, and use MCP; managed DSCode child depth is limited to one level, matching the original `delegate`. Children cannot launch another DSCode child through `exec_command`. Standalone user-extension limitations still apply. Print children wait for stdin EOF; RPC children use JSONL stdin/stdout. `timeout_ms: 0` disables managed-process deadlines. See [CLI children](../docs/CLI_REFERENCE.md#background-cli-children).
 Explicit sandbox selections still follow the existing rules.
 
-The pi adapter is currently pinned to **1.10.0**. The build fails if required source patterns no longer match or if a native `.node` module, Core SQLite, or the vision CLI unexpectedly enters the build graph.
+The pi adapter is currently pinned to **1.11.0**. The build fails if required source patterns no longer match or if a native `.node` module, Core SQLite, or the vision CLI unexpectedly enters the build graph.
 When upgrading pi/Bun, review the adapter points and rerun `pnpm check` and `pnpm check:standalone`.
 The `experiments/standalone/` directory preserves historical feasibility records and is not used for production builds.
 
@@ -106,6 +124,10 @@ The `experiments/standalone/` directory preserves historical feasibility records
 Offline acceptance copies **only one executable** to a temporary directory and uses an isolated HOME and a PATH without Node/Bun. On macOS, Seatbelt additionally denies reads from the source/build directories and restricts writes to the temporary directory; Linux runs the same checks without that OS-level isolation.
 Tests do not use real credentials or call paid models.
 
+Regular CI tests JIT and AOT on Linux and Windows. On macOS, run `pnpm check:standalone` for JIT and the separate AOT commands above.
+
+After RPC `get_state` succeeds and before closing stdin, the runner checks that the OS reports `dscode` for the live child PID using macOS `ps -o ucomm`, Linux `/proc/<pid>/comm`, or Windows `Get-Process`. This is separate from the Windows PE resource check for Task Manager's display name.
+
 The acceptance runner uses Node.js and installed repository test dependencies. Its stdio MCP server reuses `test/fixtures/mcp-server.mjs`, built with `@modelcontextprotocol/sdk` and bundled into the temporary directory so it can run without reading the checkout. The server and UI hook fixture use the runner's absolute Node.js executable path; DSCode's PATH still excludes Node/Bun. Python 3 remains a test requirement for the real PTY/TUI probes only. Windows uses Python 3.12 with pinned `pywinpty` for ConPTY; these test dependencies are not part of the executable.
 
 Coverage includes version output, Bun configuration isolation, a local Skill, extension/package disabling, image input through the WASM worker, JSONL, TUI initialization and model replies under a PTY, RPC/EOF, actual read/exec/apply_patch operations, a managed CLI child relaunching itself and reading a file, session resume and HTML export, stdio/HTTP MCP calls, noninteractive approval rejection, RPC approval, model error exits, and preservation of existing credential configuration.
@@ -125,9 +147,9 @@ On a Windows build/test host:
 pnpm install --frozen-lockfile
 python -m pip install --only-binary=:all: -r standalone/test/requirements-windows.txt
 $env:DSCODE_TEST_PYTHON = (python -c "import sys; print(sys.executable)")
-pnpm build:standalone --target windows-x64
+pnpm build:standalone --aot --target windows-x64
 node --test standalone/test/tools-install.test.mjs
-node standalone/test/verify.mjs dist/standalone/windows-x64
+node standalone/test/verify.mjs dist/standalone/aot/windows-x64
 ```
 
 The runner checks the artifact's platform and hash, copies only `dscode.exe` into a directory containing Chinese characters, spaces, an apostrophe, and brackets, and runs with an isolated user profile and a PATH containing only Windows system commands. It tests TUI/Web continuation, print/JSON/RPC, image and codemode workers, rg/fd, CLI children through both `dscode` and `DSCode.EXE` with a quoted trailing-backslash working directory, parent launch approval, hooks, MCP, and tool upgrades while an executable is running, with retry after exit. Python/Node are provided explicitly to test helpers; the CLI cannot resolve either runtime on PATH.

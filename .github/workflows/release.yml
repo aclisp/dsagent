@@ -150,6 +150,9 @@ jobs:
           - os: windows-2025
             platform: windows-x64
     runs-on: ${{ matrix.os }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      AOT_DIR: dist/standalone/aot/${{ matrix.platform }}
     steps:
       - name: Check out release
         uses: actions/checkout@v6
@@ -171,7 +174,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -188,29 +191,28 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: -r standalone/test/requirements-windows.txt
 
-      - name: Build and validate standalone executable
+      - name: Build and validate native AOT executable
         shell: bash
         env:
-          PLATFORM: ${{ matrix.platform }}
           DSCODE_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
         run: |
           node --test standalone/test/tools-install.test.mjs
-          pnpm build:standalone --target "$PLATFORM"
-          node standalone/test/verify.mjs "dist/standalone/$PLATFORM"
+          pnpm build:standalone --aot --target "$PLATFORM"
+          node standalone/test/verify.mjs "$AOT_DIR"
 
-      - name: Package and upload standalone executable
+      - name: Package and upload AOT executable
         if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
-          PLATFORM: ${{ matrix.platform }}
         run: |
           asset="dist/standalone/dscode-${RELEASE_TAG}-${PLATFORM}.tar.gz"
-          tar -czf "$asset" -C "dist/standalone/$PLATFORM" dscode dscode.sha256
+          # Exclude macOS AppleDouble sidecars and extended attributes.
+          COPYFILE_DISABLE=1 tar --format=ustar -czf "$asset" -C "$AOT_DIR" dscode dscode.sha256
           gh release upload "$RELEASE_TAG" "$asset" --clobber
 
-      - name: Package and upload Windows standalone executable
+      - name: Package and upload Windows AOT executable
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -219,7 +221,7 @@ jobs:
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           $asset = "dist/standalone/dscode-$env:RELEASE_TAG-windows-x64.zip"
-          Compress-Archive -LiteralPath dist/standalone/windows-x64/dscode.exe,dist/standalone/windows-x64/dscode.exe.sha256 -DestinationPath $asset -Force
+          Compress-Archive -LiteralPath "$env:AOT_DIR/dscode.exe","$env:AOT_DIR/dscode.exe.sha256" -DestinationPath $asset -Force
           gh release upload $env:RELEASE_TAG $asset --clobber
 
   publish:
