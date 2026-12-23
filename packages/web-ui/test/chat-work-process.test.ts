@@ -153,7 +153,8 @@ it("keeps ordered calls, tracks overlapping work, and lazily shows tool details"
   tool("completed", "retry", "read", { result: "ok" });
   turn("completed");
   expect(summary()).toEqual(["已完成", "3 项操作"]);
-  expect(steps()).toEqual([["运行脚本", "已完成"], ["读取文件（子操作）", "失败"], ["读取文件", "已完成"]]);
+  expect(steps()).toEqual([["运行脚本", "已完成"], ["读取文件", "失败"], ["读取文件", "已完成"]]);
+  expect(rows().map((row) => row.classes.has("is-nested"))).toEqual([false, true, false]);
   expect(rows()[1]?.classes.has("is-error")).toBe(false);
   expect(card()?.open).toBe(true);
   sub.toggle(false);
@@ -323,7 +324,8 @@ it("rebuilds a single work card from history and identifies missing nested resul
   ]) context = handlers.renderHistoryMessage(message, context);
   handlers.finishHistoricalWorkProcess(context);
   expect(summary()).toEqual(["工作过程", "2 项操作"]);
-  expect(steps()).toEqual([["运行脚本", "已完成"], ["读取文件（子操作）", "未收到结果"]]);
+  expect(steps()).toEqual([["运行脚本", "已完成"], ["读取文件", "未收到结果"]]);
+  expect(rows().map((row) => row.classes.has("is-nested"))).toEqual([false, true]);
   const sub = rows()[1]!.children[0]!;
   sub.toggle(true);
   expect(sub.children[1]!.children.map((row) => row.children.map((element) => element.textContent))).toEqual([

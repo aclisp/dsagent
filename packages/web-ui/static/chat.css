@@ -702,10 +702,34 @@ input {
 }
 
 .work-steps {
+  --step-gutter: 29px;
+  --step-hover-inset: 5px;
+  --step-status-width: 3em;
   margin: 0 0 0 7px;
-  padding: 0 0 0 29px;
+  padding: 0 0 0 var(--step-gutter);
   border-left: 1px solid var(--border);
   list-style-type: work-step-number;
+}
+
+.work-steps:has(> li:nth-child(100)) {
+  --step-gutter: 38px;
+}
+
+.work-steps:has(> .is-denied) {
+  --step-status-width: 4em;
+}
+
+.work-steps:has(> .is-unknown) {
+  --step-status-width: 5em;
+}
+
+.work-step.is-nested .work-tool > summary::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--step-hover-inset) - var(--step-gutter));
+  top: 50%;
+  width: 5px;
+  border-top: 1px solid var(--border);
 }
 
 .work-steps > li::marker {
@@ -720,7 +744,10 @@ input {
 }
 
 .work-tool > summary {
+  position: relative;
   min-height: 32px;
+  margin-left: calc(-1 * var(--step-hover-inset));
+  padding-left: var(--step-hover-inset);
   padding-block: 4px;
   display: flex;
   align-items: center;
@@ -730,7 +757,12 @@ input {
   list-style: none;
 }
 
+.work-tool > summary > :first-child {
+  min-width: 5em;
+}
+
 .work-tool-status {
+  min-width: var(--step-status-width);
   font-size: 12px;
   white-space: nowrap;
 }

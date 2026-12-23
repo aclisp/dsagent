@@ -977,7 +977,7 @@ function createWorkStep(name) {
   summary.append(title, statusText);
   details.append(summary, body);
   element.appendChild(details);
-  const step = { name, label: toolLabel(name), element, title, statusText, details, body };
+  const step = { name, label: toolLabel(name), element, summary, title, statusText, details, body };
   details.addEventListener("toggle", () => {
     if (details.open) renderToolDetails(step);
     else body.replaceChildren();
@@ -987,7 +987,9 @@ function createWorkStep(name) {
 
 function updateWorkStep(process, step) {
   const outcome = step.outcome ?? (process.status === "running" && process.activeSteps.has(step) ? "running" : "unknown");
-  step.title.textContent = step.parentId || step.rootId ? `${step.label}（子操作）` : step.label;
+  const nested = Boolean(step.parentId || step.rootId);
+  step.element.classList.toggle("is-nested", nested);
+  step.title.textContent = step.label;
   step.statusText.textContent = ({
     running: "进行中",
     completed: "已完成",
@@ -995,8 +997,10 @@ function updateWorkStep(process, step) {
     denied: "未获授权",
     unknown: "未收到结果",
   })[outcome];
+  step.summary.setAttribute("aria-label", `${nested ? "子操作：" : ""}${step.label}，${step.statusText.textContent}`);
   step.element.classList.toggle("is-running", outcome === "running");
   step.element.classList.toggle("is-denied", outcome === "denied");
+  step.element.classList.toggle("is-unknown", outcome === "unknown");
   step.element.classList.toggle("is-error", outcome === "failed"
     && (process.status === "running" || process.status === "failed"));
 }
