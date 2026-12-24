@@ -13,7 +13,7 @@ import { renderWebUiPage } from "./chat-page.ts";
 import { readWebAsset } from "./web-assets.ts";
 import { prepareBackgroundServices, type WebBackgroundServices } from "./background-services.ts";
 import { registerFileRoutes } from "./files.ts";
-import type { ContinuationAccess } from "./continuation-access.ts";
+import { CHAT_FONT_ASSETS, type ContinuationAccess } from "./continuation-access.ts";
 import {
   assertValidScheduleTimezone,
   resolveConfiguredTimezone,
@@ -122,6 +122,16 @@ export async function createWebUiServer(
     const css = await readWebAsset("chat.css");
     return reply.type("text/css; charset=utf-8").send(css);
   });
+
+  for (const name of CHAT_FONT_ASSETS) {
+    server.get(`/${name}`, async (_request, reply) => {
+      const asset = await readWebAsset(name);
+      return reply
+        .header("Cache-Control", "public, max-age=86400")
+        .type(name.endsWith(".woff2") ? "font/woff2" : "text/plain; charset=utf-8")
+        .send(asset);
+    });
+  }
 
   server.get("/marked.esm.js", async (_request, reply) => {
     const script = await readWebAsset("marked.esm.js");
