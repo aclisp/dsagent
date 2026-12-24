@@ -703,7 +703,6 @@ input {
 
 .work-steps {
   --step-gutter: 29px;
-  --step-hover-inset: 5px;
   --step-status-width: 3em;
   margin: 0 0 0 7px;
   padding: 0 0 0 var(--step-gutter);
@@ -726,7 +725,7 @@ input {
 .work-step.is-nested .work-tool > summary::before {
   content: "";
   position: absolute;
-  left: calc(var(--step-hover-inset) - var(--step-gutter));
+  left: calc(-1 * var(--step-gutter));
   top: 50%;
   width: 5px;
   border-top: 1px solid var(--border);
@@ -746,8 +745,6 @@ input {
 .work-tool > summary {
   position: relative;
   min-height: 32px;
-  margin-left: calc(-1 * var(--step-hover-inset));
-  padding-left: var(--step-hover-inset);
   padding-block: 4px;
   display: flex;
   align-items: center;
@@ -1453,6 +1450,11 @@ a:focus-visible {
   .work-tool > summary:hover,
   .attachment-card:hover {
     background: var(--muted);
+  }
+
+  .work-tool > summary:hover {
+    /* Extend the highlight without shifting native list markers in WebKit. */
+    box-shadow: -5px 0 0 var(--muted);
   }
 
   .modal-button:not(.is-primary):not(:disabled):hover,
