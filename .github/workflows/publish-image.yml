@@ -93,7 +93,7 @@ jobs:
 
       - name: Build lean image for smoke test
         run: >-
-          docker build --platform "$PLATFORM"
+          docker build --pull --platform "$PLATFORM"
           --build-arg "DSCODE_APT_MIRROR=$DSCODE_APT_MIRROR"
           --build-arg "DSCODE_APT_PIPELINE_DEPTH=$DSCODE_APT_PIPELINE_DEPTH"
           --tag local/dsagent:lean --file Dockerfile .
@@ -131,6 +131,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
+          pull: true
           build-args: |
             DSCODE_APT_MIRROR=${{ env.DSCODE_APT_MIRROR }}
             DSCODE_APT_PIPELINE_DEPTH=${{ env.DSCODE_APT_PIPELINE_DEPTH }}
@@ -153,6 +154,7 @@ jobs:
         with:
           context: .
           file: ./deploy/tools.Dockerfile
+          pull: true
           build-args: LEAN_IMAGE=${{ env.IMAGE_NAME }}:${{ needs.build-smoke.outputs.version }}-lean
           platforms: ${{ env.PLATFORM }}
           push: true
