@@ -9,6 +9,7 @@ import { piAdapter, PI_VERSION } from "./pi-adapter.mjs";
 import { prepareTools, toolVersions } from "./tools-build.mjs";
 import { webAssetPaths } from "../scripts/web-assets.mjs";
 import { buildPlan, hostPlatform, binaryName } from "./platforms.mjs";
+import { reportWarnings } from "./diagnostics.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const host = hostPlatform();
@@ -91,6 +92,7 @@ async function buildPlatform({ platform, target, aot }) {
       plugins: [piAdapter({ root, pi, tui, photon, assets, worker, codemodeWorker, audit, platform, toolVersions })],
     });
     if (!result.success) throw new AggregateError(result.logs, "Standalone build failed");
+    reportWarnings(result.logs, `${platform} ${aot ? "AOT" : "JIT"}`);
     const executable = path.join(work, name);
     if (platform === "darwin-arm64") {
       const signed = spawnSync("/usr/bin/codesign", ["--force", "--sign", "-", executable], { encoding: "utf8" });

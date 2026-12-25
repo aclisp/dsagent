@@ -1,7 +1,14 @@
 import type { ServerResponse } from "node:http";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
+export const CHAT_FONT_ASSETS = [
+  "iosevka-400-normal.woff2", "iosevka-500-normal.woff2", "iosevka-600-normal.woff2", "iosevka-700-normal.woff2",
+  "iosevka-400-italic.woff2", "iosevka-700-italic.woff2",
+  "iosevka-LICENSE.txt",
+];
+
 const PUBLIC_ROUTES = new Set([
+  ...CHAT_FONT_ASSETS.map(name => `/${name}`),
   "/health", "/s/:token", "/s/:token/*",
   "/chat.js", "/chat-theme.js", "/chat.css", "/marked.esm.js", "/termino.js",
   "/app.js", "/style.css", "/favicon.png", "/web-client.js",
