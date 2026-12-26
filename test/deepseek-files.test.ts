@@ -15,13 +15,14 @@ function harness() {
     appendEntry: (type: string, data: unknown) => { session.appendCustomEntry(type, data); },
   } as unknown as ExtensionAPI);
   const notify = vi.fn();
+  const abort = vi.fn();
   const auth = { ok: true as const, apiKey: "test-key", headers: {} };
   const ctx = {
     model: { provider: "deepseek", id: "deepseek-flash", api: "openai-responses", baseUrl: "https://api.deepseek.com" },
-    modelRegistry: { getApiKeyAndHeaders: vi.fn(async () => auth) }, ui: { notify }, sessionManager: session,
+    modelRegistry: { getApiKeyAndHeaders: vi.fn(async () => auth) }, ui: { notify }, abort, sessionManager: session,
   } as unknown as ExtensionContext;
   return {
-    ctx, auth, notify,
+    ctx, auth, notify, abort,
     emit: async (name: string, event: unknown = {}) => handlers.get(name)?.(event, ctx),
     transform: async (value = payload()) => handlers.get("before_provider_request")!({ payload: value }, ctx) as Promise<ReturnType<typeof payload> | undefined>,
   };
@@ -165,7 +166,30 @@ describe("DeepSeek Files extension", () => {
     expect(h.notify).toHaveBeenCalledOnce();
   });
 
-  it("limits the entire upload batch to 15 seconds and two concurrent uploads", async () => {
+  it("blocks a decoded image over 32 MiB even during upload cooldown", async () => {
+    const upload = vi.fn().mockResolvedValueOnce(new Response("", { status: 503 }));
+    vi.stubGlobal("fetch", upload);
+    const h = harness();
+    await h.transform();
+    const tooLarge = "A".repeat(4 * Math.ceil((32 * 1024 * 1024 + 1) / 3));
+    await h.transform(payload(image(tooLarge)));
+    expect(upload).toHaveBeenCalledOnce();
+    expect(h.abort).toHaveBeenCalledOnce();
+    expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("32 MiB"), "error");
+  });
+
+  it("measures only remaining inline images after replacing repeated cached images", async () => {
+    const upload = vi.fn().mockResolvedValueOnce(fileResponse()).mockResolvedValueOnce(new Response("", { status: 503 }));
+    vi.stubGlobal("fetch", upload);
+    const h = harness();
+    const repeated = image("A".repeat(1024 * 1024));
+    const result = await h.transform(payload(...Array.from({ length: 49 }, () => ({ ...repeated })), image()));
+    expect(h.abort).not.toHaveBeenCalled();
+    expect(result?.input[0]?.content.at(-1)).toEqual(image());
+    expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits the entire upload batch to 30 seconds and two concurrent uploads", async () => {
     vi.useFakeTimers();
     const upload = vi.fn((_url, options: RequestInit) => new Promise<Response>((_resolve, reject) => {
       options.signal!.addEventListener("abort", () => reject(options.signal!.reason), { once: true });
@@ -173,7 +197,9 @@ describe("DeepSeek Files extension", () => {
     vi.stubGlobal("fetch", upload);
     const h = harness();
     const operation = h.transform(payload(image(), image("YQ=="), image("Yg==")));
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(upload.mock.calls[0]![1].signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(await operation).toBeUndefined();
     expect(upload).toHaveBeenCalledTimes(2);
     expect(h.notify).toHaveBeenCalledOnce();
@@ -203,11 +229,12 @@ describe("DeepSeek Files extension", () => {
     const upload = vi.fn(async () => fileResponse());
     vi.stubGlobal("fetch", upload);
     const h = harness();
-    await h.transform();
     const error = { role: "assistant", provider: "deepseek", model: "deepseek-flash", api: "openai-responses", stopReason: "error" };
-    for (const errorMessage of ["Rate limit exceeded", "Invalid max_output_tokens for file_id requests"]) {
+    for (const errorMessage of ["Rate limit exceeded", "Invalid max_output_tokens for file_id requests", "file_id file-api-other not found"]) {
+      await h.transform();
       await h.emit("message_end", { message: { ...error, errorMessage } });
     }
+    expect(h.notify).not.toHaveBeenCalled();
     await h.transform();
     expect(upload).toHaveBeenCalledOnce();
     await h.emit("message_end", { message: { ...error, errorMessage: "400: file_id file-api-test not found" } });
@@ -215,6 +242,25 @@ describe("DeepSeek Files extension", () => {
     expect(upload).toHaveBeenCalledOnce();
     await h.transform();
     expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  it("persists only the named invalidation and clears all used references when the error has no ID", async () => {
+    const upload = vi.fn()
+      .mockResolvedValueOnce(fileResponse("file-api-1"))
+      .mockResolvedValueOnce(fileResponse("file-api-10"))
+      .mockImplementation(async () => fileResponse("file-api-new"));
+    vi.stubGlobal("fetch", upload);
+    const h = harness();
+    const source = payload(image(), image("YQ=="));
+    const error = { role: "assistant", provider: "deepseek", model: "deepseek-flash", api: "openai-responses", stopReason: "error" };
+    await h.transform(source);
+    await h.emit("message_end", { message: { ...error, errorMessage: "File 'file-api-1' is invalid" } });
+    await h.emit("session_start");
+    expect((await h.transform(source))?.input[0]?.content).toMatchObject([{ file_id: "file-api-new" }, { file_id: "file-api-10" }]);
+    expect(upload).toHaveBeenCalledTimes(3);
+    await h.emit("message_end", { message: { ...error, errorMessage: "file_id expired" } });
+    await h.transform(source);
+    expect(upload).toHaveBeenCalledTimes(5);
   });
 
   it("falls back without exposing credentials or response bodies on malformed upload responses", async () => {

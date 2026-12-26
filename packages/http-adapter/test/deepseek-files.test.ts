@@ -135,6 +135,21 @@ describe("DeepSeek Files through a real session host", { concurrent: false }, ()
     expect(notices.filter((notice) => notice.includes("Base64"))).toHaveLength(1);
   });
 
+  it("aborts before the Responses POST when the UTF-8 fallback body exceeds 48 MiB", async () => {
+    uploadFailure = true;
+    // Pad only the outgoing request, not the persisted session or the model's context estimate.
+    const agent = host!.session.agent;
+    const transform = agent.onPayload!;
+    agent.onPayload = (payload, model) => transform({
+      ...payload as object, instructions: "图".repeat(16 * 1024 * 1024),
+    }, model);
+    await host!.session.prompt("Inspect", { source: "rpc", images: [{ type: "image", data: PNG, mimeType: "image/png" }] });
+    expect(uploads).toHaveLength(1);
+    expect(requests).toHaveLength(0);
+    expect(notices.some((notice) => notice.includes("48 MiB"))).toBe(true);
+    expect(host!.session.isIdle).toBe(true);
+  });
+
   it("uploads actual read-tool image output once and reuses it on the next user request", async () => {
     readImage = true;
     await fs.writeFile(path.join(root, "fixture.png"), Buffer.from(PNG, "base64"));

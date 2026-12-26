@@ -43,9 +43,11 @@ The built-in extension reuses image uploads through DeepSeek's Files API for `de
 over `openai-responses` on the official endpoint. The session retains Pi's processed image bytes;
 only outgoing image parts become `file_id` references. Reference metadata is saved in the session
 and reused after reload, resume, or restart while valid for the same credentials. Remote files
-expire after 24 hours. Upload failure/timeout falls back to Base64 with a warning and 60-second
-cooldown. Requests during cooldown fall back silently; a failed upload retry can warn again.
-The whole batch has a 15-second upload budget. No Web/API changes or extra commands are needed.
+expire after 24 hours. If DeepSeek identifies an invalid file ID, only that reference is cleared;
+without an ID, all references used in that request are cleared. The upload batch has a 30-second
+budget. Upload failure or timeout triggers a warning and a 60-second cooldown. Base64 fallback
+is silent during cooldown unless an inline image exceeds 32 MiB or the request exceeds 48 MiB,
+in which case DSCode stops the request and reports the limit.
 
 ```ts
 import { createDSCodeRpcClient } from "@aclisp/dsagent-core/rpc";
