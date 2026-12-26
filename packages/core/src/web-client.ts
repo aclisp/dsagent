@@ -15,20 +15,39 @@ const resultSchema = z.object({
   authority: z.number().int(),
 });
 const searchSchema = z.object({ results: z.array(resultSchema).max(50) });
+// Keep only source metadata and links, not image search's interleaved page content.
+const imageLink = z.string().url().regex(/^https?:\/\//i);
+const imageResultSchema = resultSchema.pick({
+  title: true, url: true, snippet: true, rerank_score: true, authority: true,
+}).extend({
+  image: z.object({
+    image_alt: z.string(),
+    originurl: imageLink.nullable().default(null),
+    url: imageLink.nullable(),
+    thumbnail_url: imageLink.nullable(),
+  }),
+});
+const imageSearchSchema = z.object({ results: z.array(imageResultSchema).max(50) });
 const pageSchema = z.object({ title: z.string(), content: z.string().min(1) });
-const shortQuestion = z.string().refine(
-  (value) => value.trim().length > 0 && Array.from(value).length <= 128,
-  "must contain 1–128 Unicode characters and cannot be blank",
+export const MAX_SEARCH_TEXT_LENGTH = 10_000;
+export const DEFAULT_SEARCH_COUNT = 10;
+const searchText = z.string().refine(
+  (value) => value.trim().length > 0 && Array.from(value).length <= MAX_SEARCH_TEXT_LENGTH,
+  `must contain 1–${MAX_SEARCH_TEXT_LENGTH} Unicode characters and cannot be blank`,
 );
-const searchInput = z.object({
-  query: shortQuestion,
-  count: z.number().int().min(1).max(50).default(5),
-  ori_question: shortQuestion.nullable().optional(),
+const sharedSearchInput = z.object({
+  query: searchText,
+  count: z.number().int().min(1).max(50).default(DEFAULT_SEARCH_COUNT),
+  ori_question: searchText.nullable().optional(),
   localization: z.string().optional(),
+});
+const searchInput = sharedSearchInput.extend({
   need_content: z.boolean().default(false),
 });
+const imageSearchInput = sharedSearchInput.strict();
 
 export type WebSearchInput = z.input<typeof searchInput>;
+export type WebImageSearchInput = z.input<typeof imageSearchInput>;
 export type WebSearchResult = z.infer<typeof resultSchema>;
 export interface WebAuth {
   apiKey: string;
@@ -39,7 +58,7 @@ export interface WebAuth {
 // Each process spaces requests independently for Search and Fetch. The server
 // enforces account-wide limits across other processes and API keys via HTTP 429.
 const nextRequest = new Map<string, number>();
-const REQUEST_INTERVAL_MS = { search: 50, fetch: 200 };
+const REQUEST_INTERVAL_MS = { search: 1000 / 80, fetch: 50 };
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 
 export function validateWebUrl(value: string): string {
@@ -74,6 +93,11 @@ export class DeepSeekWebClient {
   async search(auth: WebAuth, input: WebSearchInput, signal?: AbortSignal) {
     const body = searchInput.parse(input);
     return searchSchema.parse(await this.request("search", auth, body, signal));
+  }
+
+  async searchImages(auth: WebAuth, input: WebImageSearchInput, signal?: AbortSignal) {
+    const body = { ...imageSearchInput.parse(input), type: "text_to_image", need_content: false };
+    return imageSearchSchema.parse(await this.request("search", auth, body, signal));
   }
 
   async fetchPage(auth: WebAuth, url: string, signal?: AbortSignal) {

@@ -12,6 +12,7 @@ import { build as bundle } from "esbuild";
 import { verifyWebHandoff } from "../../scripts/web-handoff-smoke.mjs";
 import { ptyInvocation, isolatedRuntimeEnvironment, terminatePty } from "../../scripts/pty.mjs";
 import { hostPlatform, binaryName } from "../platforms.mjs";
+import { toolVersions } from "../tools-build.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const windows = process.platform === "win32";
@@ -252,8 +253,8 @@ try {
     result = await run("dscode", ["--update-bundled-tools"]);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(payload, undefined, "maintenance must not contact the model");
-    assert.match(result.stdout, /fd: updated to 10\.5\.0/);
-    assert.match(result.stdout, /rg: updated to 15\.2\.0/);
+    assert.ok(result.stdout.includes(`fd: updated to ${toolVersions.fd}`), result.stdout);
+    assert.ok(result.stdout.includes(`rg: updated to ${toolVersions.rg}`), result.stdout);
     assert.doesNotMatch(result.stdout, /\x1b\[/, "maintenance must not start the TUI");
     for (const tool of ["fd", "rg"]) {
       assert.deepEqual(await fs.readFile(path.join(bin, binaryName(tool))), expected[tool]);
@@ -299,7 +300,7 @@ try {
     try {
       const retry = await run("dscode", ["--update-bundled-tools"]);
       assert.equal(retry.code, 0, retry.stderr);
-      assert.match(retry.stdout, /rg: updated to 15\.2\.0/);
+      assert.ok(retry.stdout.includes(`rg: updated to ${toolVersions.rg}`), retry.stdout);
     } finally {
       // The probe deliberately used an old receipt for identical executable bytes.
       await fs.writeFile(receipt, savedReceipt);
@@ -423,8 +424,9 @@ try {
           const normalizedOutput = JSON.stringify(toolOutputs).replace(/\\+/g, "/");
           assert.match(normalizedOutput, /home\/bin\/rg/);
           assert.match(normalizedOutput, /home\/bin\/fd/);
-          assert.match(JSON.stringify(toolOutputs), /ripgrep 15\.2\.0/);
-          assert.match(JSON.stringify(toolOutputs), /fd 10\.5\.0/);
+          const output = JSON.stringify(toolOutputs);
+          assert.ok(output.includes(`ripgrep ${toolVersions.rg}`), output);
+          assert.ok(output.includes(`fd ${toolVersions.fd}`), output);
         }
       }
     });

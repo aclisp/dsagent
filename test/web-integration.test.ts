@@ -35,11 +35,15 @@ async function setup(args: string[] = [], network = true) {
   const server = http.createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    requests.push({ path: request.url!, authorization: request.headers.authorization, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    requests.push({ path: request.url!, authorization: request.headers.authorization, body });
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify(request.url!.endsWith("/search") ? { results: [{
       title: "Fixture docs", url: "https://example.org/docs", summary: "Fixture summary", snippet: "Fixture snippet",
-      content: "cached first line\ncached second line", rerank_score: 0.5, authority: -1, site_name: null, site_icon: null, date: null,
+      rerank_score: 0.5, authority: -1, site_name: null, site_icon: null, date: null,
+      ...(body.type === "text_to_image" ? {
+        content: [], image: { image_alt: "Fixture image", url: "https://example.org/full", thumbnail_url: "https://example.org/thumb" },
+      } : { content: "cached first line\ncached second line" }),
     }] } : { title: "Fetched docs", content: "fresh first line\nfresh second line" }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -69,7 +73,7 @@ async function executeCode(host: AgentSessionHost, code: string): Promise<string
 }
 
 function expectDeferredWebTools(host: AgentSessionHost) {
-  for (const name of ["web_search", "web_fetch"]) {
+  for (const name of ["web_search", "web_image_search", "web_fetch"]) {
     expect(host.session.getActiveToolNames()).not.toContain(name);
     expect(host.session.getCallableToolNames()).toContain(name);
     expect(host.session.getAllTools().find((tool) => tool.name === name)?.exposure).toBe("deferred");
@@ -134,7 +138,7 @@ describe("web tools in the Pi session runtime", () => {
     await executeCode(host, 'console.log(await tools.web_search({query:"fixture"}));');
     expect(h.requests).toHaveLength(1);
     await host.prompt("/permissions auto");
-    for (const name of ["web_search", "web_fetch"]) {
+    for (const name of ["web_search", "web_image_search", "web_fetch"]) {
       expect(host.session.getActiveToolNames()).not.toContain(name);
       expect(host.session.getCallableToolNames()).not.toContain(name);
     }
@@ -151,6 +155,27 @@ describe("web tools in the Pi session runtime", () => {
     expect(h.requests).toHaveLength(2);
   }, 15_000);
 
+  it("discovers image search and returns links using only one DeepSeek request across providers", async () => {
+    const h = await setup();
+    const host = await h.create(["--provider", "openai"]);
+    expectDeferredWebTools(host);
+    const description = await executeCode(host, 'console.log(await describeTool("web_image_search"));');
+    expect(description).toContain("thumbnail_url");
+    expect(description).toContain("ori_question");
+    expect(description).toContain("localization");
+    expect(description).not.toContain("need_content");
+    expect(description).toContain("rerank_score of 1.5 or higher");
+    expect(description).toContain("authority of 3 or higher");
+    const input = { query: "sky", ori_question: "Find local sky photos", localization: "192.0.2.1" };
+    const text = await executeCode(host, `const {results} = await tools.web_image_search(${JSON.stringify(input)}); console.log(results[0].url, results[0].image.thumbnail_url);`);
+    expect(text).toContain("https://example.org/docs");
+    expect(text).toContain("https://example.org/thumb");
+    expect(h.requests).toEqual([{
+      path: "/gateway/v1/tools/search", authorization: "Bearer deepseek-web-test-key",
+      body: { ...input, type: "text_to_image", count: 10, need_content: false },
+    }]);
+  }, 15_000);
+
   it("supports structured codemode calls across providers and retains snapshots through reload", async () => {
     const h = await setup();
     const host = await h.create();
@@ -160,11 +185,14 @@ describe("web tools in the Pi session runtime", () => {
     host.session.subscribe((event) => {
       if (event.type === "tool_execution_start" && event.parentToolCallId) calls.push(event.toolName);
     });
-    const text = await executeCode(host, 'const result = await tools.web_search({query:"fixture",need_content:true}); const page = await tools.web_fetch({snapshot_id:result.results[0].snapshot_id,limit:1}); console.log(JSON.stringify(page));');
+    const text = await executeCode(host, 'const result = await tools.web_search({query:"搜".repeat(10000),ori_question:"问".repeat(10000),need_content:true}); const page = await tools.web_fetch({snapshot_id:result.results[0].snapshot_id,limit:1}); console.log(JSON.stringify(page));');
     expect(text).toContain("cached first line");
     expect(calls).toEqual(["web_search", "web_fetch"]);
     expect(h.requests).toHaveLength(1);
-    expect(h.requests[0]).toMatchObject({ path: "/gateway/v1/tools/search", authorization: "Bearer deepseek-web-test-key", body: { query: "fixture", count: 5, need_content: true } });
+    expect(h.requests[0]).toMatchObject({
+      path: "/gateway/v1/tools/search", authorization: "Bearer deepseek-web-test-key",
+      body: { query: "搜".repeat(10_000), ori_question: "问".repeat(10_000), count: 10, need_content: true },
+    });
     const snapshotEntry = host.session.sessionManager.getEntries().findLast((entry) => entry.type === "custom" && entry.customType === "dscode-web-snapshot");
     const id = (snapshotEntry as any).data.id;
     await host.session.reload();
@@ -179,6 +207,7 @@ describe("web tools in the Pi session runtime", () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "");
     const unavailable = await h.create(["--provider", "openai"]);
     expect(unavailable.session.getCallableToolNames()).not.toContain("web_search");
+    expect(unavailable.session.getCallableToolNames()).not.toContain("web_image_search");
     expect(unavailable.session.getActiveToolNames()).not.toContain("web_fetch");
     vi.stubEnv("DEEPSEEK_API_KEY", "deepseek-web-test-key");
     await unavailable.session.reload();
@@ -203,7 +232,8 @@ describe("web tools in the Pi session runtime", () => {
       }
     });
     await executeCode(host, 'console.log(await tools.web_search({query:"fixture"}));');
-    expect(confirmations).toEqual(["Allow web_search?"]);
+    await executeCode(host, 'console.log(await tools.web_image_search({query:"sky"}));');
+    expect(confirmations).toEqual(["Allow web_search?", "Allow web_image_search?"]);
     expect(h.requests).toHaveLength(0);
     await host.prompt("/permissions full");
     expect(await executeCode(host, 'console.log((await tools.web_search({query:"fixture"})).results[0].title);')).toContain("Fixture docs");

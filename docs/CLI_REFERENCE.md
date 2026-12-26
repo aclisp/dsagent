@@ -132,8 +132,9 @@ See the [Web UI guide](../packages/web-ui/README.md#temporary-service-from-the-t
   to disable all tools. In `auto` and `ask`, server-defined calls require approval; a server's
   read-only hint does not grant it. List grants with `/permissions` and revoke them with
   `/permissions revoke-mcp <tool-or-server-namespace|all>`.
-- **Web tools:** When network access and DeepSeek credentials are available, discover `web_search`
-  and `web_fetch` with codemode's `searchTools()` or `describeTool()`. Requests are billed by
+- **Web tools:** When network access and DeepSeek credentials are available, discover `web_search`,
+  `web_image_search`, and `web_fetch` with codemode's `searchTools()` or `describeTool()`.
+  Image search returns links and source metadata without downloading images. Requests are billed by
   DeepSeek. `web_snapshots.retention_days` in `config.json` controls disk snapshot retention
   (default 30 days; `0` disables cleanup). See the [Core runtime guide](../packages/core/README.md).
 - **Skills and hooks:** Project skills can live in `.agents/skills/`. For custom input,

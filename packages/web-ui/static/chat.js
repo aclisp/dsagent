@@ -734,6 +734,7 @@ function toolLabel(name) {
     codemode: "运行脚本",
     tool_search: "查找工具",
     web_search: "搜索网页",
+    web_image_search: "搜索图片",
     web_fetch: "读取网页",
     list_mcp_resources: "浏览资源",
     list_mcp_resource_templates: "浏览模板",

@@ -9,18 +9,19 @@ runtime.
 
 The runtime uses Pi's native MCP, codemode, and tool-search extensions.
 Default tools are `read`, `exec_command`, `write_stdin`, `apply_patch`, and `codemode`.
-When network access and DeepSeek credentials are available, `web_search` and `web_fetch` are registered
-as deferred tools for every chat provider. They are not active by default.
-Discover them with codemode's `searchTools()` or
-`describeTool()`, then call `tools.web_search()` or `tools.web_fetch()`. Native `tool_search` can
-also load them as direct tools on demand. Both use the configured DeepSeek service and normal
+When network access and DeepSeek credentials are available, `web_search`, `web_image_search`, and
+`web_fetch` are registered as deferred tools for every chat provider. They are not active by default.
+Discover them with codemode's `searchTools()` or `describeTool()`. Native `tool_search` can
+also load them as direct tools on demand. They use the configured DeepSeek service and normal
 tool permissions; `--tools` selects initially active tools without disabling deferred calls,
 and `--no-tools` disables them.
-Disabled network access hides both tools and blocks calls, including cached snapshot
+Disabled network access hides all three tools and blocks calls, including cached snapshot
 reads. `--network`, full permissions, or a full-access sandbox enable network access.
-Search returns five results by default and optionally saves full pages with
-`need_content: true`. Optional `localization` supplies an IP address to prioritize
-localized search results; omit it or pass an empty string for no location hint.
+Web and image searches default to 10 results and share the DeepSeek Search quota.
+Both accept `ori_question` for the original question and `localization` for an optional IP address
+to prioritize local results. Omit `localization` or pass an empty string for no location hint.
+Image search returns links and source metadata without downloading images.
+Only `tools.web_search()` supports saving full pages with `need_content: true`.
 Fetch reads immutable, versioned Markdown snapshots by URL or
 `snapshot_id`, with 1-based `offset`/`limit` pagination. `refresh: true` fetches a new
 version without replacing historical snapshots. Snapshot files live in
@@ -29,7 +30,7 @@ startup cleanup removes files last modified more than 30 days ago, even if saved
 reference them. Set `web_snapshots.retention_days` in `DSCODE_HOME/config.json` to a
 non-negative integer (`0` disables cleanup). Reads do not extend retention; missing
 snapshots require the original URL with `refresh: true` to fetch a new version. Non-persistent
-sessions keep snapshots in memory. Both tools return structured data to codemode.
+sessions keep snapshots in memory. All three tools return structured data to codemode.
 Codemode's `searchTools()` and `describeTool()` discover MCP tools without changing
 the model's active tool declarations. `tool_search` remains available through
 `--tools` or server `exposure: "deferred"`, which activates it automatically.
@@ -42,9 +43,11 @@ The built-in extension reuses image uploads through DeepSeek's Files API for `de
 over `openai-responses` on the official endpoint. The session retains Pi's processed image bytes;
 only outgoing image parts become `file_id` references. Reference metadata is saved in the session
 and reused after reload, resume, or restart while valid for the same credentials. Remote files
-expire after 24 hours. Upload failure/timeout falls back to Base64 with a warning and 60-second
-cooldown. Requests during cooldown fall back silently; a failed upload retry can warn again.
-The whole batch has a 15-second upload budget. No Web/API changes or extra commands are needed.
+expire after 24 hours. If DeepSeek identifies an invalid file ID, only that reference is cleared;
+without an ID, all references used in that request are cleared. The upload batch has a 30-second
+budget. Upload failure or timeout triggers a warning and a 60-second cooldown. Base64 fallback
+is silent during cooldown unless an inline image exceeds 32 MiB or the request exceeds 48 MiB,
+in which case DSCode stops the request and reports the limit.
 
 ```ts
 import { createDSCodeRpcClient } from "@aclisp/dsagent-core/rpc";

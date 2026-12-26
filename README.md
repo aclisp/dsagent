@@ -33,8 +33,8 @@
   for successful patches; `/undo` checks for conflicts before restoring changes.
 - **DeepSeek and images:** For official `deepseek-flash` Responses requests, uploaded images can
   be reused via `file_id` instead of repeatedly sending their bytes.
-- **Web research:** DeepSeek-backed `web_search` and `web_fetch` are available on demand to all chat
-  providers when DeepSeek credentials and network access are available.
+- **Web research:** All chat providers can use `web_search`, `web_image_search`, and `web_fetch`
+  on demand when DeepSeek credentials and network access are available.
 - **Shared runtime:** The CLI/TUI, REST+SSE API, and Web UI use the same Core runtime, exposing
   live agent activity and interactive confirmations and choices.
 - **Interaction and diagnostics:** The fullscreen TUI groups and folds completed execution steps;

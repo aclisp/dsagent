@@ -5,18 +5,18 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { binaryName } from "./platforms.mjs";
 
-export const toolVersions = { fd: "10.5.0", rg: "15.2.0" };
+export const toolVersions = { fd: "10.5.2", rg: "15.2.0" };
 const checksums = {
   "darwin-arm64": {
-    fd: "b67e1836c468e42e411984b56e52fa7abec08c2bd22c867398e7cc134aac5e12",
+    fd: "81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162",
     rg: "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4",
   },
   "linux-x64": {
-    fd: "761c72dc8e120d85b22292063be8a796e2eeb20eb3e4f38b8fa2343ccf3514a7",
+    fd: "7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694",
     rg: "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c",
   },
   "windows-x64": {
-    fd: "a227701b8551c35a9931d9f6da75503cf86d88e182d71fb849a70864c5d57cd7",
+    fd: "7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6",
     rg: "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
   },
 };

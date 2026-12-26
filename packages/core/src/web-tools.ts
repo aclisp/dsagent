@@ -3,21 +3,47 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
 import { renderCollapsibleToolResult, renderToolCall } from "./tool-ui.ts";
-import { DeepSeekWebClient, validateWebUrl, type WebAuth, type WebSearchInput } from "./web-client.ts";
+import {
+  DEFAULT_SEARCH_COUNT, DeepSeekWebClient, MAX_SEARCH_TEXT_LENGTH, validateWebUrl,
+  type WebAuth, type WebImageSearchInput, type WebSearchInput,
+} from "./web-client.ts";
 import { readSnapshotPage, snapshotReference, WEB_SNAPSHOT_ENTRY, WebSnapshotStore } from "./web-snapshots.ts";
 
-export const WEB_TOOL_NAMES = ["web_search", "web_fetch"] as const;
+export const WEB_TOOL_NAMES = ["web_search", "web_image_search", "web_fetch"] as const;
 export function isWebTool(name: string): boolean { return WEB_TOOL_NAMES.some((tool) => tool === name); }
 const NETWORK_DISABLED = "Web tools are disabled because network access is disabled.";
+const SEARCH_SCORE_GUIDE = "A rerank_score of 1.5 or higher (0–3) signals a high-quality result. An authority of 3 or higher (0–4, -1 unknown) signals a highly authoritative source.";
 
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 const errorSchema = Type.Object({ error: Type.Object({ message: Type.String() }) });
+const sharedSearchParameters = {
+  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: `Number of results (default ${DEFAULT_SEARCH_COUNT})` })),
+  ori_question: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH }), Type.Null()], {
+    description: "Original user question to improve relevance when the search query is rewritten or simplified.",
+  })),
+  localization: Type.Optional(Type.String({ description: "IP address used to prioritize localized results. Omit or use an empty string for no location hint." })),
+};
 const searchOutput = Type.Union([
   Type.Object({ results: Type.Array(Type.Object({
-    title: Type.String(), url: Type.String(), snippet: Type.String(), summary: Type.String(),
+    title: Type.String(), url: Type.String(),
+    snippet: Type.String({ description: "Short summary for display or quick scanning" }),
+    summary: Type.String({ description: "Detailed query-relevant summary for analysis" }),
     rerank_score: Type.Number(), authority: Type.Integer(), date: nullableString,
     site_name: nullableString, site_icon: nullableString,
     snapshot_id: Type.Union([Type.String(), Type.Null()], { description: "Read full text with web_fetch; null if no snapshot was saved" }),
+  })) }),
+  errorSchema,
+]);
+const imageSearchOutput = Type.Union([
+  Type.Object({ results: Type.Array(Type.Object({
+    title: Type.String(), url: Type.String({ description: "Source page URL" }), snippet: Type.String(),
+    rerank_score: Type.Number(), authority: Type.Integer(),
+    image: Type.Object({
+      image_alt: Type.String(),
+      originurl: Type.Union([Type.String(), Type.Null()], { description: "Original image URL on the source page, possibly unreachable" }),
+      url: Type.Union([Type.String(), Type.Null()], { description: "Temporary full-size image link" }),
+      thumbnail_url: Type.Union([Type.String(), Type.Null()], { description: "Temporary thumbnail link" }),
+    }),
   })) }),
   errorSchema,
 ]);
@@ -103,14 +129,12 @@ export function registerWebTools(
         ...common,
         name: "web_search",
         label: "Search web",
-        description: "Search the web for current sources. Each call is fresh; results preserve server order.",
+        description: `Search the web for current information. Returns ranked results with URLs, summaries, and source metadata. ${SEARCH_SCORE_GUIDE}`,
         promptSnippet: "Find web sources",
         parameters: Type.Object({
-          query: Type.String({ minLength: 1, maxLength: 128, description: "Supports site:domain (join sites with OR), -site:domain, -word, -\"phrase\", \"exact phrase\", lang:zh,en, after: and before: (YYYY or YYYY-MM-DD)." }),
-          count: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: "Number of results (default 5)" })),
-          ori_question: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()], { description: "Original user question, only when useful" })),
-          localization: Type.Optional(Type.String({ description: "IP address used to prioritize localized results. Omit or use an empty string for no location hint." })),
-          need_content: Type.Optional(Type.Boolean({ description: "Save available full pages as snapshots (default false)" })),
+          query: Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH, description: "Supports site:domain (join sites with OR), -site:domain, -word, -\"phrase\", \"exact phrase\", lang:zh,en, after: and before: (YYYY or YYYY-MM-DD)." }),
+          ...sharedSearchParameters,
+          need_content: Type.Optional(Type.Boolean({ description: "Save available full pages as snapshots for later reading with web_fetch via snapshot_id (default false)." })),
         }),
         outputSchema: searchOutput,
         async execute(_id: string, params: WebSearchInput, signal: AbortSignal | undefined, _update: unknown, ctx: ExtensionContext) {
@@ -138,6 +162,35 @@ export function registerWebTools(
         },
         renderCall(args: { query?: string }, theme: Parameters<typeof renderToolCall>[2], context: Parameters<typeof renderToolCall>[3] & { expanded: boolean }) {
           return renderToolCall("Search web", args.query, theme, context, context.expanded);
+        },
+      },
+      {
+        ...common,
+        name: "web_image_search",
+        label: "Search images",
+        description: `Search the web for images by text. Returns source pages, image URLs, and thumbnail URLs. DeepSeek-hosted links expire after 7 days. ${SEARCH_SCORE_GUIDE}`,
+        promptSnippet: "Find web images by text",
+        parameters: Type.Object({
+          query: Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH, description: "Text describing the images to find" }),
+          ...sharedSearchParameters,
+        }, { additionalProperties: false }),
+        outputSchema: imageSearchOutput,
+        async execute(_id: string, params: WebImageSearchInput, signal: AbortSignal | undefined, _update: unknown, ctx: ExtensionContext) {
+          return withNetwork(signal, async (signal) => {
+            const response = await client.searchImages(await authFor(ctx), params, signal);
+            const text = response.results.map(({ title, url, snippet, image, rerank_score, authority }, index) => [
+              `${index + 1}. ${title}\nSource: ${url}`,
+              `score: ${rerank_score}; authority: ${authority}`,
+              image.image_alt || snippet,
+              ...(image.originurl ? [`Original: ${image.originurl}`] : []),
+              ...(image.url ? [`Image (temporary): ${image.url}`] : []),
+              ...(image.thumbnail_url ? [`Thumbnail (temporary): ${image.thumbnail_url}`] : []),
+            ].join("\n")).join("\n\n");
+            return success(response, text || "No matching images.");
+          }).catch(failure);
+        },
+        renderCall(args: { query?: string }, theme: Parameters<typeof renderToolCall>[2], context: Parameters<typeof renderToolCall>[3] & { expanded: boolean }) {
+          return renderToolCall("Search images", args.query, theme, context, context.expanded);
         },
       },
       {
@@ -194,8 +247,9 @@ export function registerWebTools(
       }
       if (next !== available) {
         available = next;
-        const [search, fetchPage] = tools(next ? "deferred" : "hidden");
+        const [search, imageSearch, fetchPage] = tools(next ? "deferred" : "hidden");
         pi.registerTool(search);
+        pi.registerTool(imageSearch);
         pi.registerTool(fetchPage);
         if (!next) pi.setActiveTools(pi.getActiveTools().filter((name) => !isWebTool(name)));
       }

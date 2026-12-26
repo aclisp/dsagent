@@ -629,7 +629,7 @@ describe("DSCode Pi integration", () => {
       const codemode = payload?.tools.find((tool: { name: string }) => tool.name === "codemode");
       expect(codemode.description).not.toContain("need_content");
       expect(codemode.description).not.toContain("snapshot_id");
-      expect(payload?.input[0]).toMatchObject({ role: "system", content: expect.stringContaining("discover web_search and web_fetch on demand") });
+      expect(payload?.input[0]).toMatchObject({ role: "system", content: expect.stringContaining("discover web_search, web_image_search and web_fetch on demand") });
       expect(payload?.input[0].content).toContain("Commands execute locally on the host (shell: ");
       expect(payload?.input[0].content).not.toContain("this is the DSCode OS sandbox");
     }
