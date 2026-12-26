@@ -35,14 +35,16 @@ const searchText = z.string().refine(
   (value) => value.trim().length > 0 && Array.from(value).length <= MAX_SEARCH_TEXT_LENGTH,
   `must contain 1–${MAX_SEARCH_TEXT_LENGTH} Unicode characters and cannot be blank`,
 );
-const searchInput = z.object({
+const sharedSearchInput = z.object({
   query: searchText,
   count: z.number().int().min(1).max(50).default(DEFAULT_SEARCH_COUNT),
   ori_question: searchText.nullable().optional(),
   localization: z.string().optional(),
+});
+const searchInput = sharedSearchInput.extend({
   need_content: z.boolean().default(false),
 });
-const imageSearchInput = searchInput.pick({ query: true, count: true }).strict();
+const imageSearchInput = sharedSearchInput.strict();
 
 export type WebSearchInput = z.input<typeof searchInput>;
 export type WebImageSearchInput = z.input<typeof imageSearchInput>;

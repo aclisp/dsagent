@@ -40,6 +40,7 @@ describe("DeepSeek web client", () => {
     const client = new DeepSeekWebClient(fetchImpl);
     for (const input of [
       { query: " " }, { query: "a".repeat(10_001) }, { query: "sky", count: 0 }, { query: "sky", count: 51 },
+      { query: "sky", ori_question: " " }, { query: "sky", ori_question: "😀".repeat(10_001) },
       { query: "sky", type: "image_to_image", image: { url: "https://example.org/image" } },
       { query: "sky", need_content: true },
     ]) await expect(client.searchImages(auth(), input)).rejects.toThrow();

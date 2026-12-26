@@ -16,7 +16,13 @@ const SEARCH_SCORE_GUIDE = "A rerank_score of 1.5 or higher (0–3) signals a hi
 
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 const errorSchema = Type.Object({ error: Type.Object({ message: Type.String() }) });
-const searchCount = Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: `Number of results (default ${DEFAULT_SEARCH_COUNT})` }));
+const sharedSearchParameters = {
+  count: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: `Number of results (default ${DEFAULT_SEARCH_COUNT})` })),
+  ori_question: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH }), Type.Null()], {
+    description: "Original user question to improve relevance when the search query is rewritten or simplified.",
+  })),
+  localization: Type.Optional(Type.String({ description: "IP address used to prioritize localized results. Omit or use an empty string for no location hint." })),
+};
 const searchOutput = Type.Union([
   Type.Object({ results: Type.Array(Type.Object({
     title: Type.String(), url: Type.String(),
@@ -127,9 +133,7 @@ export function registerWebTools(
         promptSnippet: "Find web sources",
         parameters: Type.Object({
           query: Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH, description: "Supports site:domain (join sites with OR), -site:domain, -word, -\"phrase\", \"exact phrase\", lang:zh,en, after: and before: (YYYY or YYYY-MM-DD)." }),
-          count: searchCount,
-          ori_question: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH }), Type.Null()], { description: "Original user question to improve relevance when the search query is rewritten or simplified." })),
-          localization: Type.Optional(Type.String({ description: "IP address used to prioritize localized results. Omit or use an empty string for no location hint." })),
+          ...sharedSearchParameters,
           need_content: Type.Optional(Type.Boolean({ description: "Save available full pages as snapshots for later reading with web_fetch via snapshot_id (default false)." })),
         }),
         outputSchema: searchOutput,
@@ -168,7 +172,7 @@ export function registerWebTools(
         promptSnippet: "Find web images by text",
         parameters: Type.Object({
           query: Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH, description: "Text describing the images to find" }),
-          count: searchCount,
+          ...sharedSearchParameters,
         }, { additionalProperties: false }),
         outputSchema: imageSearchOutput,
         async execute(_id: string, params: WebImageSearchInput, signal: AbortSignal | undefined, _update: unknown, ctx: ExtensionContext) {

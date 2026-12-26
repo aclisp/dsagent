@@ -18,10 +18,10 @@ and `--no-tools` disables them.
 Disabled network access hides all three tools and blocks calls, including cached snapshot
 reads. `--network`, full permissions, or a full-access sandbox enable network access.
 Web and image searches default to 10 results and share the DeepSeek Search quota.
+Both accept `ori_question` for the original question and `localization` for an optional IP address
+to prioritize local results. Omit `localization` or pass an empty string for no location hint.
 Image search returns links and source metadata without downloading images.
-`tools.web_search()` optionally saves full pages with
-`need_content: true`. Optional `localization` supplies an IP address to prioritize
-localized search results; omit it or pass an empty string for no location hint.
+Only `tools.web_search()` supports saving full pages with `need_content: true`.
 Fetch reads immutable, versioned Markdown snapshots by URL or
 `snapshot_id`, with 1-based `offset`/`limit` pagination. `refresh: true` fetches a new
 version without replacing historical snapshots. Snapshot files live in

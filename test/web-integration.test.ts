@@ -161,14 +161,18 @@ describe("web tools in the Pi session runtime", () => {
     expectDeferredWebTools(host);
     const description = await executeCode(host, 'console.log(await describeTool("web_image_search"));');
     expect(description).toContain("thumbnail_url");
+    expect(description).toContain("ori_question");
+    expect(description).toContain("localization");
+    expect(description).not.toContain("need_content");
     expect(description).toContain("rerank_score of 1.5 or higher");
     expect(description).toContain("authority of 3 or higher");
-    const text = await executeCode(host, 'const {results} = await tools.web_image_search({query:"sky"}); console.log(results[0].url, results[0].image.thumbnail_url);');
+    const input = { query: "sky", ori_question: "Find local sky photos", localization: "192.0.2.1" };
+    const text = await executeCode(host, `const {results} = await tools.web_image_search(${JSON.stringify(input)}); console.log(results[0].url, results[0].image.thumbnail_url);`);
     expect(text).toContain("https://example.org/docs");
     expect(text).toContain("https://example.org/thumb");
     expect(h.requests).toEqual([{
       path: "/gateway/v1/tools/search", authorization: "Bearer deepseek-web-test-key",
-      body: { query: "sky", type: "text_to_image", count: 10, need_content: false },
+      body: { ...input, type: "text_to_image", count: 10, need_content: false },
     }]);
   }, 15_000);
 
