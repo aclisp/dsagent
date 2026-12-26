@@ -55,14 +55,17 @@ describe("native web tools and snapshots", () => {
     const h = await harness();
     const snapshot = (await h.call("web_fetch", { url: "https://example.org/docs" })).structuredContent as any;
     const search = h.definitions.get("web_search")!;
+    const imageSearch = h.definitions.get("web_image_search")!;
     const fetchPage = h.definitions.get("web_fetch")!;
     h.setNetworkEnabled(false);
     h.getAuth.mockClear();
     await h.controller.sync(h.ctx);
     expect(h.definitions.get("web_search")?.exposure).toBe("hidden");
+    expect(h.definitions.get("web_image_search")?.exposure).toBe("hidden");
     expect(h.definitions.get("web_fetch")?.exposure).toBe("hidden");
     for (const [tool, input] of [
       [search, { query: "docs" }],
+      [imageSearch, { query: "docs" }],
       [fetchPage, { url: "https://example.org/new" }],
       [fetchPage, { snapshot_id: snapshot.snapshot_id }],
     ] as const) {
@@ -89,7 +92,7 @@ describe("native web tools and snapshots", () => {
 
   it("uses DeepSeek credentials with another chat provider and hides tools when unavailable", async () => {
     const h = await harness();
-    expect([...h.definitions.keys()]).toEqual(["web_search", "web_fetch"]);
+    expect([...h.definitions.keys()]).toEqual(["web_search", "web_image_search", "web_fetch"]);
     expect(h.definitions.get("web_search")?.exposure).toBe("deferred");
     expect(h.definitions.get("web_fetch")?.exposure).toBe("deferred");
     const result = await h.call("web_fetch", { url: "https://example.org/docs" });
@@ -102,6 +105,28 @@ describe("native web tools and snapshots", () => {
     const disabled = await harness({ args: ["--no-tools"] });
     expect(disabled.definitions.size).toBe(0);
     expect(disabled.getAuth).not.toHaveBeenCalled();
+  });
+
+  it("returns only text and image metadata, even when links are missing or page segments are present", async () => {
+    const h = await harness();
+    const image = {
+      originurl: "https://example.org/sky.png", image_alt: "Blue sky",
+      url: "https://images.example.org/full", thumbnail_url: "https://images.example.org/thumb",
+    };
+    const missing = { image_alt: "", url: null, thumbnail_url: null };
+    h.fetchImpl.mockResolvedValueOnce(Response.json({ type: "text_to_image", results: [
+      { ...searchResult(), image, content: [{ type: "text", text: "unrequested content" }] },
+      { ...searchResult(), image: missing, content: [] },
+    ] }));
+    const result = await h.call("web_image_search", { query: "sky" });
+    expect(result.structuredContent).toMatchObject({ results: [
+      { url: "https://example.org/docs", image }, { image: { ...missing, originurl: null } },
+    ] });
+    expect(result.content).toEqual([{ type: "text", text: expect.stringContaining(image.thumbnail_url) }]);
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("score: 0.5; authority: -1") });
+    expect(JSON.stringify(result)).not.toContain("unrequested content");
+    expect(h.fetchImpl).toHaveBeenCalledOnce();
+    expect(h.store.references(h.ctx)).toHaveLength(0);
   });
 
   it("reuses immutable versions, refreshes explicitly, and keeps full text out of session entries", async () => {

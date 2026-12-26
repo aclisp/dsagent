@@ -113,7 +113,8 @@ TUI 恢复会话时会沿用上次的权限模式、沙箱和联网设置。
   工具需审批，服务器的只读提示不会自动授权。用 `/permissions` 查看授权，用
   `/permissions revoke-mcp <tool-or-server-namespace|all>` 撤销授权。
 - **网页工具：** 允许联网且配置 DeepSeek 凭证后，可通过 codemode 的 `searchTools()` 或 `describeTool()`
-  发现 `web_search` 和 `web_fetch`。请求由 DeepSeek 计费。`config.json` 中的 `web_snapshots.retention_days`
+  发现 `web_search`、`web_image_search` 和 `web_fetch`。文搜图只返回图片链接和来源信息，不下载图片。
+  请求由 DeepSeek 计费。`config.json` 中的 `web_snapshots.retention_days`
   控制磁盘快照保留天数（默认 30 天，`0` 禁用清理）。详见 [Core 运行时指南](../packages/core/README.md)。
 - **Skills 和 Hooks：** 项目 skills 可放在 `.agents/skills/`。自定义输入、工具日志和通知见 [Hooks 指南](HOOKS.zh-CN.md)。
 - **IDE 和其他客户端：** 见 [Core SDK](../packages/core/README.md) 和 [VS Code 扩展](../editors/vscode/README.md)。

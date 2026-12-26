@@ -1526,7 +1526,7 @@ function engineeringInstructions(
     "- Prefer rg and rg --files for search. Use apply_patch for focused writes so changes are checkpointed and undoable.",
     commandEnvironment,
     `- Network access for commands and web tools is ${access.network ? "enabled" : "disabled; commands require scoped approval and web tools are unavailable"}.`,
-    ...(webAvailable ? ["- For web research, use codemode's searchTools()/describeTool() to discover web_search and web_fetch on demand."] : []),
+    ...(webAvailable ? ["- For web research, use codemode's searchTools()/describeTool() to discover web_search, web_image_search and web_fetch on demand."] : []),
     ...(access.network
       ? []
       : [

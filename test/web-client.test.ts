@@ -35,6 +35,21 @@ describe("DeepSeek web client", () => {
     expect(validateWebUrl("https://example.org/docs")).toBe("https://example.org/docs");
   });
 
+  it("limits image search to text queries and handles empty matches", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ type: "text_to_image", results: [] }));
+    const client = new DeepSeekWebClient(fetchImpl);
+    for (const input of [
+      { query: " " }, { query: "a".repeat(10_001) }, { query: "sky", count: 0 }, { query: "sky", count: 51 },
+      { query: "sky", type: "image_to_image", image: { url: "https://example.org/image" } },
+      { query: "sky", need_content: true },
+    ]) await expect(client.searchImages(auth(), input)).rejects.toThrow();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await client.searchImages(auth(), { query: "sky", count: 3 })).toEqual({ results: [] });
+    expect(JSON.parse(fetchImpl.mock.calls[0]![1]!.body as string)).toEqual({
+      type: "text_to_image", query: "sky", count: 3, need_content: false,
+    });
+  });
+
   it.each([400, 401, 402, 403, 404])("does not retry HTTP %s or leak the key", async (status) => {
     const credentials = auth();
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ error: { message: `rejected ${credentials.apiKey}` } }, { status }));

@@ -30,7 +30,7 @@
 - **DeepSeek 与图片适配：** 使用官方 `deepseek-flash` Responses 接口时，可通过 `file_id` 复用
   已上传的图片，避免重复发送图片内容。
 - **联网研究：** 配置 DeepSeek 凭据并允许联网后，所有聊天模型供应商均可按需使用基于 DeepSeek 的
-  `web_search` 和 `web_fetch`。
+  `web_search`、`web_image_search` 和 `web_fetch`。
 - **共享运行时：** CLI/TUI、REST+SSE API 和 Web UI 共用 Core 运行时，提供 Agent 实时活动以及
   交互式确认和选项选择。
 - **交互与诊断：** 全屏 TUI 将已完成的执行过程分组折叠；`/status` 和 `/doctor` 提供运行状态信息。

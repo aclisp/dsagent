@@ -15,6 +15,19 @@ const resultSchema = z.object({
   authority: z.number().int(),
 });
 const searchSchema = z.object({ results: z.array(resultSchema).max(50) });
+// Keep only source metadata and links, not image search's interleaved page content.
+const imageLink = z.string().url().regex(/^https?:\/\//i);
+const imageResultSchema = resultSchema.pick({
+  title: true, url: true, snippet: true, rerank_score: true, authority: true,
+}).extend({
+  image: z.object({
+    image_alt: z.string(),
+    originurl: imageLink.nullable().default(null),
+    url: imageLink.nullable(),
+    thumbnail_url: imageLink.nullable(),
+  }),
+});
+const imageSearchSchema = z.object({ results: z.array(imageResultSchema).max(50) });
 const pageSchema = z.object({ title: z.string(), content: z.string().min(1) });
 export const MAX_SEARCH_TEXT_LENGTH = 10_000;
 export const DEFAULT_SEARCH_COUNT = 10;
@@ -29,8 +42,10 @@ const searchInput = z.object({
   localization: z.string().optional(),
   need_content: z.boolean().default(false),
 });
+const imageSearchInput = searchInput.pick({ query: true, count: true }).strict();
 
 export type WebSearchInput = z.input<typeof searchInput>;
+export type WebImageSearchInput = z.input<typeof imageSearchInput>;
 export type WebSearchResult = z.infer<typeof resultSchema>;
 export interface WebAuth {
   apiKey: string;
@@ -76,6 +91,11 @@ export class DeepSeekWebClient {
   async search(auth: WebAuth, input: WebSearchInput, signal?: AbortSignal) {
     const body = searchInput.parse(input);
     return searchSchema.parse(await this.request("search", auth, body, signal));
+  }
+
+  async searchImages(auth: WebAuth, input: WebImageSearchInput, signal?: AbortSignal) {
+    const body = { ...imageSearchInput.parse(input), type: "text_to_image", need_content: false };
+    return imageSearchSchema.parse(await this.request("search", auth, body, signal));
   }
 
   async fetchPage(auth: WebAuth, url: string, signal?: AbortSignal) {
