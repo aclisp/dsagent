@@ -160,11 +160,14 @@ describe("web tools in the Pi session runtime", () => {
     host.session.subscribe((event) => {
       if (event.type === "tool_execution_start" && event.parentToolCallId) calls.push(event.toolName);
     });
-    const text = await executeCode(host, 'const result = await tools.web_search({query:"fixture",need_content:true}); const page = await tools.web_fetch({snapshot_id:result.results[0].snapshot_id,limit:1}); console.log(JSON.stringify(page));');
+    const text = await executeCode(host, 'const result = await tools.web_search({query:"搜".repeat(10000),ori_question:"问".repeat(10000),need_content:true}); const page = await tools.web_fetch({snapshot_id:result.results[0].snapshot_id,limit:1}); console.log(JSON.stringify(page));');
     expect(text).toContain("cached first line");
     expect(calls).toEqual(["web_search", "web_fetch"]);
     expect(h.requests).toHaveLength(1);
-    expect(h.requests[0]).toMatchObject({ path: "/gateway/v1/tools/search", authorization: "Bearer deepseek-web-test-key", body: { query: "fixture", count: 5, need_content: true } });
+    expect(h.requests[0]).toMatchObject({
+      path: "/gateway/v1/tools/search", authorization: "Bearer deepseek-web-test-key",
+      body: { query: "搜".repeat(10_000), ori_question: "问".repeat(10_000), count: 10, need_content: true },
+    });
     const snapshotEntry = host.session.sessionManager.getEntries().findLast((entry) => entry.type === "custom" && entry.customType === "dscode-web-snapshot");
     const id = (snapshotEntry as any).data.id;
     await host.session.reload();

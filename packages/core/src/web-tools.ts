@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import type { DSCodeRuntimeOptions } from "./runtime-options.ts";
 import { renderCollapsibleToolResult, renderToolCall } from "./tool-ui.ts";
-import { DeepSeekWebClient, validateWebUrl, type WebAuth, type WebSearchInput } from "./web-client.ts";
+import { DEFAULT_SEARCH_COUNT, DeepSeekWebClient, MAX_SEARCH_TEXT_LENGTH, validateWebUrl, type WebAuth, type WebSearchInput } from "./web-client.ts";
 import { readSnapshotPage, snapshotReference, WEB_SNAPSHOT_ENTRY, WebSnapshotStore } from "./web-snapshots.ts";
 
 export const WEB_TOOL_NAMES = ["web_search", "web_fetch"] as const;
@@ -103,12 +103,12 @@ export function registerWebTools(
         ...common,
         name: "web_search",
         label: "Search web",
-        description: "Search the web for current sources. Each call is fresh; results preserve server order.",
+        description: "Search the web for current sources. Each call is fresh; results preserve server order. A rerank_score of 1.5 or higher (0–3) signals a high-quality result. An authority of 3 or higher (0–4, -1 unknown) signals a highly authoritative source.",
         promptSnippet: "Find web sources",
         parameters: Type.Object({
-          query: Type.String({ minLength: 1, maxLength: 128, description: "Supports site:domain (join sites with OR), -site:domain, -word, -\"phrase\", \"exact phrase\", lang:zh,en, after: and before: (YYYY or YYYY-MM-DD)." }),
-          count: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: "Number of results (default 5)" })),
-          ori_question: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 128 }), Type.Null()], { description: "Original user question, only when useful" })),
+          query: Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH, description: "Supports site:domain (join sites with OR), -site:domain, -word, -\"phrase\", \"exact phrase\", lang:zh,en, after: and before: (YYYY or YYYY-MM-DD)." }),
+          count: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: `Number of results (default ${DEFAULT_SEARCH_COUNT})` })),
+          ori_question: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: MAX_SEARCH_TEXT_LENGTH }), Type.Null()], { description: "Original user question, only when useful" })),
           localization: Type.Optional(Type.String({ description: "IP address used to prioritize localized results. Omit or use an empty string for no location hint." })),
           need_content: Type.Optional(Type.Boolean({ description: "Save available full pages as snapshots (default false)" })),
         }),

@@ -14,17 +14,20 @@ describe("DeepSeek web client", () => {
     expect(url).toBe("https://proxy.example/deepseek/v1/tools/search");
     expect(request?.redirect).toBe("error");
     expect(new Headers(request?.headers).get("authorization")).toBe(`Bearer ${credentials.apiKey}`);
-    expect(JSON.parse(request?.body as string)).toEqual({ query: "中文 site:example.org after:2026", ori_question: "原始问题", count: 5, need_content: false });
+    expect(JSON.parse(request?.body as string)).toEqual({ query: "中文 site:example.org after:2026", ori_question: "原始问题", count: 10, need_content: false });
     expect(webEndpoint("https://api.deepseek.com/", "fetch")).toBe("https://api.deepseek.com/v1/tools/fetch");
   });
 
   it("counts Unicode characters and validates inputs before making requests", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ results: [] }));
     const client = new DeepSeekWebClient(fetchImpl);
-    await client.search(auth(), { query: "😀".repeat(128), count: 50, need_content: true });
-    for (const query of [" ", "😀".repeat(129)]) await expect(client.search(auth(), { query })).rejects.toThrow();
+    const maxText = "😀".repeat(10_000);
+    await client.search(auth(), { query: maxText, ori_question: maxText, count: 50, need_content: true });
+    for (const text of [" ", `${maxText}😀`]) {
+      await expect(client.search(auth(), { query: text })).rejects.toThrow();
+      await expect(client.search(auth(), { query: "hello", ori_question: text })).rejects.toThrow();
+    }
     await expect(client.search(auth(), { query: "hello", count: 51 })).rejects.toThrow();
-    await expect(client.search(auth(), { query: "hello", ori_question: " " })).rejects.toThrow();
     for (const url of ["file:///etc/passwd", "https://user:secret@example.org", "not a URL"]) {
       await expect(client.fetchPage(auth(), url)).rejects.toThrow();
     }

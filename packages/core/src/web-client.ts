@@ -16,14 +16,16 @@ const resultSchema = z.object({
 });
 const searchSchema = z.object({ results: z.array(resultSchema).max(50) });
 const pageSchema = z.object({ title: z.string(), content: z.string().min(1) });
-const shortQuestion = z.string().refine(
-  (value) => value.trim().length > 0 && Array.from(value).length <= 128,
-  "must contain 1–128 Unicode characters and cannot be blank",
+export const MAX_SEARCH_TEXT_LENGTH = 10_000;
+export const DEFAULT_SEARCH_COUNT = 10;
+const searchText = z.string().refine(
+  (value) => value.trim().length > 0 && Array.from(value).length <= MAX_SEARCH_TEXT_LENGTH,
+  `must contain 1–${MAX_SEARCH_TEXT_LENGTH} Unicode characters and cannot be blank`,
 );
 const searchInput = z.object({
-  query: shortQuestion,
-  count: z.number().int().min(1).max(50).default(5),
-  ori_question: shortQuestion.nullable().optional(),
+  query: searchText,
+  count: z.number().int().min(1).max(50).default(DEFAULT_SEARCH_COUNT),
+  ori_question: searchText.nullable().optional(),
   localization: z.string().optional(),
   need_content: z.boolean().default(false),
 });
@@ -39,7 +41,7 @@ export interface WebAuth {
 // Each process spaces requests independently for Search and Fetch. The server
 // enforces account-wide limits across other processes and API keys via HTTP 429.
 const nextRequest = new Map<string, number>();
-const REQUEST_INTERVAL_MS = { search: 50, fetch: 200 };
+const REQUEST_INTERVAL_MS = { search: 1000 / 80, fetch: 50 };
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 
 export function validateWebUrl(value: string): string {
