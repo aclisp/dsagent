@@ -14,6 +14,8 @@ it("uses a native EventSource with the link ID and keeps API credentials in head
   const source = openWebEvents("/v1/sessions/active/events");
   expect(source).toBeInstanceOf(EventSource);
   expect(source.url).toBe("/v1/sessions/active/events?linkId=private-key");
+  expect(openWebEvents("/v1/sessions/active/events?history=1").url)
+    .toBe("/v1/sessions/active/events?history=1&linkId=private-key");
   expect(request).not.toHaveBeenCalled();
 
   await webFetch("/v1/sessions/active/messages");

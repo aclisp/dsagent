@@ -74,7 +74,7 @@ Rules that shape this loop:
   `409 turn_in_progress`. Different sessions run concurrently.
 - **UI requests block the turn.** The agent stops and waits for a response; an unanswered
   `ui_request` leaves the turn `running` indefinitely. Always answer, or `cancelled`.
-- **Reconnecting is safe.** Every new `GET /events` connection immediately replays the latest `turn`
+- **Reconnecting is safe.** By default a new `GET /events` connection immediately replays the latest `turn`
   event, the session's retained `ui_event`s (status, widgets, title, working state), and any pending
   `ui_request`s — so a client can reconnect mid-turn and answer outstanding dialogs.
 - **A turn ends with a `turn` event**, never with the REST response (the REST response is just the
@@ -169,6 +169,29 @@ history:
   a `compactionSummary` followed by the retained tail.
 - Thinking and image content are omitted. While a turn is running, the snapshot may
   include the in-progress assistant message.
+
+#### Optional paging and synchronization
+
+Without a query the response above is unchanged. `?limit=10` selects the newest page;
+`?before=<cursor>` reads older turns and `?after=<cursor>` reads newer turns, oldest first.
+Both directions accept `limit` (1–100, default 10). Combining directions or supplying an
+invalid limit returns `400 invalid_history_query`. Pages target 256 KiB of JSON but do not
+split a user turn and its tool results. A single turn can exceed the target. A leading
+compaction summary and any retained partial turn count as one group.
+
+Paged responses add `page` with opaque `before` and `after` cursors, `hasEarlier`, `hasLater`,
+`active`, `mutableFrom`, `version`, `reset` and `terminal` (latest terminal turn ID and
+status on the newest idle page, otherwise `null`). User messages also carry a `cursor` for the
+gap before that turn. Keep `before` for backfill. For catch-up, replace the provisional tail
+with each `after` response and continue while `hasLater`. `mutableFrom` is the zero-based
+index of the first provisional message or `null`; `after` excludes this tail. An invalidated
+cursor (e.g. reload or compaction) returns the newest page with `reset: true`, not a delta.
+
+With `/events?history=1` the first frame is `history` with a `version` for the stable
+transcript and turn state. If it differs from the snapshot, close the stream, sync and
+reopen. Only active turns are replayed. Live terminal `turn` events include
+`history: { previous, after, version }`. Advance only if the whole turn was observed and
+`previous` matches the current `after`; otherwise sync from the last confirmed cursor.
 
 ### Turns
 

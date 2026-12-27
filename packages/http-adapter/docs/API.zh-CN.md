@@ -244,6 +244,21 @@ GET /v1/sessions?workspaceId=main
 
 响应不包含思考内容和图片内容。上下文压缩后，列表可能从 `compactionSummary` 开始。
 
+**可选分页与同步：** 不带查询参数时仍返回全部可见历史。`?limit=10` 获取最新一页；
+`?before=<游标>` 向前翻页，`?after=<游标>` 向后同步，均按时间正序返回。`limit` 默认 10，
+范围 1–100。方向不能同时指定，参数错误返回 `400 invalid_history_query`。每页以 256 KiB
+为软上限，不拆分同一轮的工具调用和结果；单轮可超限。开头的压缩摘要和残留的部分轮次算一组。
+
+分页响应额外包含 `page`：`before`、`after` 为不透明游标，`hasEarlier`、`hasLater` 表示能否继续
+翻页，`active` 表示会话正在执行任务。空闲会话最新页的 `terminal` 包含最近结束的轮次 ID 和状态，
+没有记录时为 `null`。用户消息的 `cursor` 指向该轮之前。`mutableFrom` 为当前页
+未完成部分的起始下标（从 0 开始，无则为 `null`）；`after` 不包含这部分。增量响应应替换未完成的
+尾部。若压缩或重载导致游标失效，返回最新一页和 `reset: true`，应替换已有历史。
+
+`/events?history=1` 首帧为 `history`，若其 `version` 与 `page.version` 不符，应断开并补齐历史后重连。
+此模式仅重放进行中的轮次。实时终态 `turn` 事件包含 `history: { previous, after, version }`，仅当
+完整观察到该轮且 `previous` 与已确认的 `after` 一致时推进游标；否则从原游标重新同步。
+
 **失败输出：** `404 session_not_found`，会话不存在或当前未激活。
 
 ## `DELETE /v1/sessions/:sessionId`

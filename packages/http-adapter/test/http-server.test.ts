@@ -185,11 +185,12 @@ async function openEventStream(
   server: FastifyInstance,
   sessionId: string,
   origin?: string,
+  history = false,
 ): Promise<EventStream> {
   const controller = new AbortController();
   const response = await server.inject({
     method: "GET",
-    url: `/v1/sessions/${sessionId}/events`,
+    url: `/v1/sessions/${sessionId}/events${history ? "?history=1" : ""}`,
     payloadAsStream: true,
     signal: controller.signal,
     ...(origin !== undefined ? { headers: { origin } } : {}),
@@ -1101,6 +1102,75 @@ describe("createHttpAdapter", () => {
         },
       ],
     });
+  });
+
+  it("pages whole turns in both directions, including a single oversized tool result", async () => {
+    const user = (content: string): AgentMessage => ({ role: "user", timestamp: 1, content });
+    const messages: AgentMessage[] = [user("first"), user("second"), {
+      role: "toolResult", timestamp: 1, toolName: "read", toolCallId: "a", isError: false,
+      content: [{ type: "text", text: "文".repeat(90_000) }],
+    }, user("third")];
+    const harness = createHarness({ factory: async () => createFakeHost({ messages }) });
+    const url = `/v1/sessions/${await harness.createSession()}/messages`;
+    const get = async (query: string) => (await harness.server.inject(`${url}?${query}`)).json();
+    const latest = await get("limit=10");
+    expect(latest.messages).toMatchObject([{ role: "user", content: [{ text: "third" }] }]);
+    expect(latest.page).toMatchObject({ hasEarlier: true, hasLater: false, reset: false });
+    const middle = await get(`before=${latest.page.before}`);
+    expect(middle.messages).toMatchObject([{ role: "user" }, { role: "toolResult" }]);
+    expect(middle.messages[0].cursor).toBe(middle.page.before);
+    const oldest = await get(`before=${middle.page.before}`);
+    expect(oldest.page.hasEarlier).toBe(false);
+    expect(await get(`after=${oldest.page.after}`)).toEqual(middle);
+    expect((await get(`after=${latest.page.after}`)).messages).toEqual([]);
+    messages.push(user("fourth"), user("fifth"));
+    const more = await get(`after=${latest.page.after}&limit=1`);
+    expect(more.messages[0].content[0].text).toBe("fourth");
+    expect(more.page.hasLater).toBe(true);
+    expect((await get(`after=${more.page.after}`)).messages[0].content[0].text).toBe("fifth");
+    messages.splice(0, 3, { role: "compactionSummary", summary: "summary", tokensBefore: 1, timestamp: 1 });
+    for (const cursor of [`after=${latest.page.after}`, `before=${middle.page.before}`, "after=stale"]) {
+      const reset = await get(`${cursor}&limit=1`);
+      expect(reset.page.reset).toBe(true);
+      expect(reset.messages[0].content[0].text).toBe("fifth");
+    }
+    for (const query of ["limit=0", "limit=101", "limit=1&limit=2", "before=a&after=b", "after="]) {
+      expect((await harness.server.inject(`${url}?${query}`)).statusCode).toBe(400);
+    }
+  });
+
+  it("keeps a running turn outside the stable cursor and commits it on the opted-in stream", async () => {
+    const messages: AgentMessage[] = [{ role: "user", content: "old", timestamp: 1 }];
+    const gate = deferred();
+    const harness = createHarness({ factory: async () => createFakeHost({ messages, prompt: () => gate.promise }) });
+    const id = await harness.createSession();
+    const get = async (after = "") => (await harness.server.inject(
+      `/v1/sessions/${id}/messages?limit=10${after ? `&after=${after}` : ""}`,
+    )).json();
+    const initial = await get();
+    const stream = await openEventStream(harness.server, id, undefined, true);
+    try {
+      expect(await stream.next()).toEqual({ type: "history", version: initial.page.version });
+      await harness.sessionPort.submitTurn("main", "new");
+      expect(await stream.next()).toMatchObject({ type: "turn", status: "running" });
+      expect((await get(initial.page.after)).messages).toEqual([]);
+      messages.push({ role: "user", content: "new", timestamp: 2 });
+      const live = await get(initial.page.after);
+      expect(live.page).toMatchObject({ active: true, mutableFrom: 0, after: initial.page.after });
+      expect(live.page.version).not.toBe(initial.page.version);
+      gate.resolve();
+      const done = await stream.next();
+      const final = await get(live.page.after);
+      expect(final.page).toMatchObject({ active: false, mutableFrom: null, terminal: { status: "completed" } });
+      expect(done).toMatchObject({ status: "completed", history: {
+        previous: initial.page.after, after: final.page.after, version: final.page.version,
+      } });
+      expect(final.messages).toEqual(live.messages);
+      expect((await get(final.page.after)).messages).toEqual([]);
+    } finally {
+      gate.resolve();
+      stream.close();
+    }
   });
 
   it("runs turns independently across sessions", async () => {

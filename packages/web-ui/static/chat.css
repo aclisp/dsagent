@@ -321,6 +321,17 @@ input {
   background: var(--chat-background);
 }
 
+#earlier-messages:not([hidden]) {
+  display: block;
+  margin: 0 auto;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
 .messages {
   min-height: 100%;
   padding: 28px calc(var(--page-gutter) + var(--safe-right)) 32px
