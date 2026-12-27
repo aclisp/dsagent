@@ -7,6 +7,7 @@ import Fastify, {
   type FastifyLoggerOptions,
 } from "fastify";
 import type { ArtifactCommand } from "./artifact-command.ts";
+import { validHistoryQuery, type HistoryQuery } from "./session-history.ts";
 import {
   PersistedSessionAlreadyExistsError,
   PersistedSessionNotFoundError,
@@ -613,12 +614,18 @@ export function createHttpAdapter(
     },
   );
 
-  server.get<{ Params: SessionParams }>(
+  server.get<{ Params: SessionParams; Querystring: HistoryQuery }>(
     "/v1/sessions/:sessionId/messages",
     async (request, reply) => {
       const controller = getSession(request.params.sessionId);
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });
+      }
+      const query = request.query;
+      if (!validHistoryQuery(query)) return reply.code(400).send({ error: "invalid_history_query" });
+      if (query.limit !== undefined || query.before !== undefined || query.after !== undefined) {
+        reply.header("Cache-Control", "no-store");
+        return controller.historyPage(query);
       }
       return { messages: controller.history };
     },
@@ -656,7 +663,7 @@ export function createHttpAdapter(
     },
   );
 
-  server.get<{ Params: SessionParams }>(
+  server.get<{ Params: SessionParams; Querystring: { history?: string } }>(
     "/v1/sessions/:sessionId/events",
     async (request, reply) => {
       if (unavailable()) return reply.code(503).send(admissionError());
@@ -664,7 +671,7 @@ export function createHttpAdapter(
       if (!controller) {
         return reply.code(404).send({ error: "session_not_found" });
       }
-      return controller.openEventStream(request, reply);
+      return controller.openEventStream(request, reply, request.query.history === "1");
     },
   );
 

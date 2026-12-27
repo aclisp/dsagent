@@ -19,7 +19,7 @@ export interface HttpMessageToolCall {
 }
 
 export type HttpSessionMessage =
-  | { role: "user"; timestamp: number; content: HttpMessageText[] }
+  | { role: "user"; timestamp: number; content: HttpMessageText[]; cursor?: string }
   | {
       role: "assistant";
       timestamp: number;
@@ -47,7 +47,19 @@ export function toHttpSessionMessages(
   messages: readonly AgentMessage[],
   branch: readonly SessionEntry[] = [],
 ): HttpSessionMessage[] {
+  return createMessageMapper(branch)(messages);
+}
+
+/** Index durations once, even when measuring several whole turns for a page. */
+export function createMessageMapper(branch: readonly SessionEntry[]) {
   const completedByReply = new Map(findCompletedExecutions(branch).map((execution) => [execution.final.message, execution]));
+  return (messages: readonly AgentMessage[]) => mapMessages(messages, completedByReply);
+}
+
+function mapMessages(
+  messages: readonly AgentMessage[],
+  completedByReply: ReadonlyMap<AgentMessage, ReturnType<typeof findCompletedExecutions>[number]>,
+): HttpSessionMessage[] {
   const result: HttpSessionMessage[] = [];
   let user: AgentMessage | undefined;
   for (const message of messages) {

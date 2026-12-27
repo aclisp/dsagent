@@ -9,6 +9,7 @@ import type {
   SessionPortTurnEvent,
 } from "./session-port.ts";
 import { toHttpSessionMessages, type AgentMessage, type HttpSessionMessage } from "./session-messages.ts";
+import { SessionHistory, type HistoryQuery } from "./session-history.ts";
 import type {
   HttpUiBroker,
   HttpUiBrokerEvent,
@@ -58,6 +59,7 @@ export type HttpActivityPhase =
   | "compaction";
 
 export type HttpAdapterEvent =
+  | { type: "history"; version: string }
   | {
       type: "turn";
       turnId: string;
@@ -68,6 +70,7 @@ export type HttpAdapterEvent =
       error?: string;
       message?: string;
       clientId?: string;
+      history?: { previous: string | null; after: string; version: string };
     }
   | { type: "activity"; turnId: string; phase: HttpActivityPhase }
   | { type: "assistant_text_delta"; turnId: string | null; delta: string }
@@ -129,6 +132,7 @@ interface AbortAttempt {
 
 interface ActiveTurn {
   id: string;
+  historyStart: string;
   clientId?: string;
   context?: SessionPortTurnContext;
   abortAttempt?: Promise<AbortAttempt>;
@@ -144,6 +148,7 @@ const MAX_PENDING_SSE_BYTES = 1024 * 1024;
 const MAX_PENDING_SSE_FRAMES = 512;
 
 interface EventStreamState {
+  history: boolean;
   blocked: boolean;
   pending: Array<{ frame: string; bytes: number }>;
   pendingBytes: number;
@@ -151,6 +156,7 @@ interface EventStreamState {
 }
 
 export class SessionController {
+  private readonly transcript = new SessionHistory();
   private readonly eventStreams = new Map<ServerResponse, EventStreamState>();
   private activeTurn: ActiveTurn | undefined;
   private latestTurnEvent:
@@ -225,6 +231,28 @@ export class SessionController {
 
   get history(): HttpSessionMessage[] {
     return toHttpSessionMessages(this.messages, this.host.session.sessionManager?.getBranch());
+  }
+
+  private get historyVersion(): string {
+    const turn = this.latestTurnEvent;
+    // Do not chase a constantly moving tool stream during the handshake.
+    // The client reconciles a turn joined in progress when it finishes.
+    const start = this.activeTurn?.historyStart;
+    const live = turn?.status === "running" || turn?.status === "aborting";
+    const edge = live && start && this.transcript.follows(start) ? start : this.transcript.end;
+    return `${edge}:${turn?.turnId ?? ""}:${turn?.status ?? ""}`;
+  }
+
+  historyPage(query: HistoryQuery) {
+    const { messages, page } = this.transcript.update(this.messages).page(
+      query, () => this.host.session.sessionManager?.getBranch() ?? [], this.activeTurn?.historyStart,
+    );
+    // Failed and aborted turns have no persisted status message. Preserve
+    // the outcome without replaying the terminal event's output over SSE.
+    const latest = this.latestTurnEvent;
+    const terminal = !page.hasLater && !this.activeTurn && latest
+      ? { turnId: latest.turnId, status: latest.status } : null;
+    return { messages, page: { ...page, version: this.historyVersion, active: !!this.activeTurn, terminal } };
   }
 
   prepareTakeback(): SessionHandoff {
@@ -405,7 +433,18 @@ export class SessionController {
       ...(extras.clientId !== undefined ? { clientId: extras.clientId } : {}),
     };
     this.latestTurnEvent = event;
-    this.publish(event);
+    if (status === "running" || status === "aborting") {
+      this.publish(event);
+    } else {
+      const after = this.transcript.update(this.messages).end;
+      const start = this.activeTurn?.historyStart;
+      const previous = start && this.transcript.follows(start) ? start : null;
+      const history = { previous, after, version: this.historyVersion };
+      const withHistory = { ...event, history };
+      for (const [response, stream] of this.eventStreams) {
+        this.writeEvent(response, stream.history ? withHistory : event);
+      }
+    }
     if (status === "completed") {
       this.publishTerminalTurn({
         status,
@@ -529,7 +568,7 @@ export class SessionController {
     return undefined;
   }
 
-  openEventStream(request: FastifyRequest, reply: FastifyReply): FastifyReply {
+  openEventStream(request: FastifyRequest, reply: FastifyReply, history = false): FastifyReply {
     reply.hijack();
     const response = reply.raw;
     for (const [name, value] of Object.entries(reply.getHeaders())) {
@@ -548,6 +587,7 @@ export class SessionController {
       this.writeEventFrame(response, "event: ping\ndata: {}\n\n");
     }, KEEPALIVE_INTERVAL_MS);
     this.eventStreams.set(response, {
+      history,
       blocked: false,
       pending: [],
       pendingBytes: 0,
@@ -561,7 +601,13 @@ export class SessionController {
     response.once("close", () => this.closeEventStream(response));
     request.raw.once("error", () => this.closeEventStream(response));
 
-    if (this.latestTurnEvent) this.writeEvent(response, this.latestTurnEvent);
+    if (history) {
+      this.transcript.update(this.messages);
+      this.writeEvent(response, { type: "history", version: this.historyVersion });
+    }
+    // A paged client already has the final output in its snapshot. Replaying
+    // it here would also resend a potentially large answer on every reconnect.
+    if (this.latestTurnEvent && (!history || this.activeTurn)) this.writeEvent(response, this.latestTurnEvent);
     if (this.latestActivityEvent) {
       this.writeEvent(response, this.latestActivityEvent);
     }
@@ -602,6 +648,7 @@ export class SessionController {
 
     const turn: ActiveTurn = {
       id: randomUUID(),
+      historyStart: this.transcript.update(this.messages).end,
       ...(clientId !== undefined ? { clientId } : {}),
       ...(context !== undefined ? { context } : {}),
     };

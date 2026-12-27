@@ -10,7 +10,7 @@ export const CHAT_FONT_ASSETS = [
 const PUBLIC_ROUTES = new Set([
   ...CHAT_FONT_ASSETS.map(name => `/${name}`),
   "/health", "/s/:token", "/s/:token/*",
-  "/chat.js", "/chat-theme.js", "/chat.css", "/marked.esm.js", "/termino.js",
+  "/chat.js", "/chat-history.js", "/chat-theme.js", "/chat.css", "/marked.esm.js", "/termino.js",
   "/app.js", "/style.css", "/favicon.png", "/web-client.js",
 ]);
 const LINK_ROUTES = new Set(["/chat/:workspaceId", "/debug/:workspaceId", "/share/:workspaceId/*"]);

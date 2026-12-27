@@ -19,5 +19,6 @@ export function webFetch(path, options = {}) {
 
 export function openWebEvents(path) {
   if (!continuationWorkspace()) return new EventSource(path);
-  return new EventSource(`${path}?linkId=${encodeURIComponent(currentLinkId())}`);
+  const separator = path.includes("?") ? "&" : "?";
+  return new EventSource(`${path}${separator}linkId=${encodeURIComponent(currentLinkId())}`);
 }

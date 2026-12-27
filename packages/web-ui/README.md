@@ -458,6 +458,12 @@ live working status counts up in the disabled input line (the TUI's
 "esc to interrupt" suffix becomes " · Stop to interrupt"). The Stop button aborts
 the running turn. Refreshing the page reattaches and re-renders.
 
+Chat loads up to 10 recent turns at a time (256 KiB soft target, never splitting a turn).
+Scroll toward the top or select “加载更早的消息” to load earlier turns without losing your
+reading position. Reconnecting syncs changes after the last confirmed turn, replacing
+any unfinished tail. Reloading or compacting the session can invalidate the cursor; in
+that case Chat starts from the newest page again. The debug view still uses full history.
+
 The friendly `/chat/<workspaceId>` view hides internal protocol markers: IM-originated user messages
 show only a “群聊” or “单聊” source badge, while scheduled-task messages
 appear as centered event cards without task IDs, Cron expressions, or run metadata. While waiting,

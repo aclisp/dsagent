@@ -1,4 +1,5 @@
 import { marked } from "/marked.esm.js";
+import { createChatHistory } from "/chat-history.js";
 import { openWebEvents, webFetch, webWorkspaceKey } from "/web-client.js";
 
 marked.setOptions({ gfm: true });
@@ -13,6 +14,9 @@ const statusText = document.getElementById("agent-status-text");
 const connectionBanner = document.getElementById("connection-banner");
 const scroller = document.getElementById("message-scroller");
 const messagesElement = document.getElementById("messages");
+const earlierButton = document.getElementById("earlier-messages");
+const stableEnd = document.createComment("synced history");
+const chatHistory = createChatHistory(api, renderHistoryPage, showEarlier, resyncHistory);
 const jumpLatestButton = document.getElementById("jump-latest");
 const scrollEarliestHotspot = document.getElementById("scroll-earliest");
 const composerElement = document.querySelector(".composer");
@@ -92,7 +96,6 @@ const state = {
   lastAssistantText: "",
   historyLastTurn: null,
   historyTurnPendingBinding: false,
-  attachedSessionStatus: null,
   currentRequestKey: null,
   respondingRequestKey: null,
   reconnecting: false,
@@ -106,7 +109,7 @@ const state = {
   timelineMaxTurns: RETAINED_TURN_TARGET + TURN_TRIM_BUFFER,
   timelineTargetItems: RETAINED_TIMELINE_ITEM_TARGET,
   timelineMaxItems: RETAINED_TIMELINE_ITEM_TARGET + TIMELINE_ITEM_TRIM_BUFFER,
-  trimmedTurnCount: 0,
+  historyBuffer: null,
   trimmingTimeline: false,
 };
 
@@ -193,6 +196,7 @@ function scheduleFollowLatest() {
 }
 
 function afterContentChange(force = false) {
+  if (state.historyBuffer) return;
   if (force) {
     state.followLatest = true;
     state.jumpingToLatest = false;
@@ -283,7 +287,6 @@ function resetTimeline() {
   state.timelineMaxTurns = RETAINED_TURN_TARGET + TURN_TRIM_BUFFER;
   state.timelineTargetItems = RETAINED_TIMELINE_ITEM_TARGET;
   state.timelineMaxItems = RETAINED_TIMELINE_ITEM_TARGET + TIMELINE_ITEM_TRIM_BUFFER;
-  state.trimmedTurnCount = 0;
 }
 
 function localDateKey(timestamp) {
@@ -320,7 +323,7 @@ function ensureTimeSeparator(timestamp) {
   const separatedByTime = previousTimestamp === null
     || timestamp - previousTimestamp >= TIME_SEPARATOR_INTERVAL_MS;
   if (changedDate || separatedByTime) {
-    messagesElement.appendChild(createTimeSeparator(timestamp));
+    (state.historyBuffer ?? messagesElement).appendChild(createTimeSeparator(timestamp));
     state.lastTimeSeparatorTimestamp = timestamp;
   }
 }
@@ -339,13 +342,6 @@ function configureTimelineRetention() {
   state.timelineTargetItems = Math.max(RETAINED_TIMELINE_ITEM_TARGET, itemCount);
   state.timelineMaxItems = state.timelineTargetItems + TIMELINE_ITEM_TRIM_BUFFER;
   state.timelineRetentionReady = true;
-}
-
-function createTimelineRetentionNotice() {
-  const notice = document.createElement("div");
-  notice.className = "system-notice timeline-retention-notice";
-  notice.textContent = `为保持页面流畅，已收起 ${state.trimmedTurnCount} 轮较早对话。刷新页面可重新同步当前历史。`;
-  return notice;
 }
 
 function trimTimelineIfNeeded() {
@@ -367,6 +363,7 @@ function trimTimelineIfNeeded() {
   if (boundaryPosition <= 0) return false;
 
   const boundary = users[boundaryPosition];
+  if (!boundary.dataset.cursor) return false;
   const boundaryIndex = children.indexOf(boundary);
   const removable = children.slice(0, boundaryIndex);
   const removedTurns = timelineUserRows(removable).length;
@@ -385,12 +382,11 @@ function trimTimelineIfNeeded() {
   try {
     const anchorTop = boundary.getBoundingClientRect().top;
     for (const element of removable) element.remove();
-    state.trimmedTurnCount += removedTurns;
+    chatHistory.trim(boundary.dataset.cursor);
 
     const timestamp = Number(boundary.dataset.timestamp);
     const separator = createTimeSeparator(Number.isFinite(timestamp) ? timestamp : Date.now());
     messagesElement.insertBefore(separator, boundary);
-    messagesElement.insertBefore(createTimelineRetentionNotice(), separator);
     const latestSeparator = [...messagesElement.querySelectorAll(".time-separator")].at(-1);
     const latestTimestamp = Number(latestSeparator?.dataset.timestamp);
     state.lastTimeSeparatorTimestamp = Number.isFinite(latestTimestamp)
@@ -533,7 +529,7 @@ function appendScheduledTaskEvent(prompt, timestamp = Date.now()) {
   promptText.textContent = prompt;
   summary.append(title, promptText);
   event.append(summary);
-  messagesElement.appendChild(event);
+  (state.historyBuffer ?? messagesElement).appendChild(event);
   afterContentChange();
   return event;
 }
@@ -597,7 +593,7 @@ function createMessageRow(role, timestamp) {
   meta.className = "message-meta";
   column.append(bubble, meta);
   row.appendChild(column);
-  messagesElement.appendChild(row);
+  (state.historyBuffer ?? messagesElement).appendChild(row);
   return { row, bubble, meta };
 }
 
@@ -626,7 +622,7 @@ function appendSystemNotice(text, kind = "info", timestamp = Date.now(), options
   const notice = document.createElement("div");
   notice.className = `system-notice${kind === "info" ? "" : ` is-${kind}`}`;
   notice.textContent = text;
-  messagesElement.appendChild(notice);
+  (state.historyBuffer ?? messagesElement).appendChild(notice);
   afterContentChange();
   return notice;
 }
@@ -762,11 +758,12 @@ function ensureWorkProcess(turn, timestamp = Date.now()) {
   const stepsElement = document.createElement("ol");
   stepsElement.className = "work-steps";
   details.append(summary, empty, stepsElement);
-  if (turn.userRow?.parentNode === messagesElement) {
+  const timeline = state.historyBuffer ?? messagesElement;
+  if (turn.userRow?.parentNode === timeline) {
     turn.userRow.after(details);
   } else {
     ensureTimeSeparator(timestamp);
-    messagesElement.appendChild(details);
+    timeline.appendChild(details);
   }
   turn.process = {
     details,
@@ -1278,14 +1275,16 @@ function onTurn(event) {
   const turn = state.liveTurn;
   finishWorkProcess(turn, event.status, turn?.id === event.turnId ? event.durationMs : undefined);
   if (event.status === "completed") reconcileCompletedOutput(event.output);
-  if (event.status === "failed") {
-    appendSystemNotice("这次没有处理成功，请重试。", "error");
-  }
-  if (event.status === "aborted") appendSystemNotice("已停止");
+  appendTerminalNotice(event.status);
   closeModal();
   state.lastTerminalTurnId = event.turnId;
   state.liveTurn = null;
   setRunning(false);
+}
+
+function appendTerminalNotice(status) {
+  if (status === "failed") appendSystemNotice("这次没有处理成功，请重试。", "error");
+  if (status === "aborted") appendSystemNotice("已停止");
 }
 
 function handleToolEvent(event) {
@@ -1561,12 +1560,25 @@ function addCurrentStreamListener(source, type, listener) {
   });
 }
 
+function resyncHistory() {
+  state.stream?.close();
+  state.stream = null;
+  setConnection(false, { showBanner: false });
+  void reconnect({ refreshHistory: true });
+}
+
 function openStream() {
   state.stream?.close();
-  const source = openWebEvents(`/v1/sessions/${state.sessionId}/events`);
+  const source = openWebEvents(`/v1/sessions/${state.sessionId}/events?history=1`);
   state.stream = source;
   state.lastEventAt = Date.now();
-  addCurrentStreamListener(source, "open", () => {
+  // The first frame fences the REST snapshot. Discard this stream on a gap
+  // rather than mixing events from it into a newer snapshot.
+  addCurrentStreamListener(source, "history", (event) => {
+    if (!chatHistory.matches(JSON.parse(event.data).version)) {
+      resyncHistory();
+      return;
+    }
     state.reconnectDue = false;
     state.booting = false;
     setConnection(true);
@@ -1582,7 +1594,18 @@ function openStream() {
     void reconnect();
   });
   addCurrentStreamListener(source, "ping", () => {});
-  addCurrentStreamListener(source, "turn", (event) => onTurn(JSON.parse(event.data)));
+  addCurrentStreamListener(source, "turn", (event) => {
+    const turn = JSON.parse(event.data);
+    const row = state.liveTurn?.userRow;
+    onTurn(turn);
+    if (turn.status === "running" || turn.status === "aborting") return;
+    if (!chatHistory.commit(turn.history)) {
+      resyncHistory();
+      return;
+    }
+    if (row) row.dataset.cursor = turn.history.previous;
+    messagesElement.append(stableEnd);
+  });
   addCurrentStreamListener(source, "activity", (event) => {
     const data = JSON.parse(event.data);
     if (data.turnId !== state.currentTurnId) return;
@@ -1625,7 +1648,6 @@ function startWatchdog() {
 
 function reconcileSessionStatus(session) {
   state.sessionId = session.id;
-  state.attachedSessionStatus = session.status;
   if (session.status === "idle") state.historyTurnPendingBinding = false;
   if (session.status !== "idle" || !state.running) return;
 
@@ -1685,7 +1707,9 @@ function renderHistoryMessage(message, currentTurn) {
   if (message.role === "user") {
     finishHistoricalWorkProcess(currentTurn);
     const raw = message.content.map((block) => block.text).join("\n");
-    return newTurnContext(raw, appendUserTimelineMessage(raw, message.timestamp));
+    const row = appendUserTimelineMessage(raw, message.timestamp);
+    if (message.cursor) row.dataset.cursor = message.cursor;
+    return newTurnContext(raw, row);
   }
   if (message.role === "assistant") {
     const turn = currentTurn ?? newTurnContext();
@@ -1731,28 +1755,85 @@ function renderHistoryMessage(message, currentTurn) {
   return currentTurn;
 }
 
-async function renderHistory({ preserveScroll = false, preserveBrowserScroll = false } = {}) {
-  const previousScrollTop = scroller.scrollTop;
-  const previousFollowLatest = state.followLatest;
-  const response = await api(`/v1/sessions/${state.sessionId}/messages`);
-  if (!response.ok) return false;
-  discardLiveTurn();
-  state.followLatest = preserveBrowserScroll
-    ? false
-    : preserveScroll
-      ? previousFollowLatest
-      : true;
-  resetTimeline();
+async function renderHistory(options = {}) {
+  return chatHistory.sync(state.sessionId, options);
+}
+
+function showEarlier(status) {
+  earlierButton.hidden = status === "hidden";
+  earlierButton.disabled = status === "loading";
+  earlierButton.textContent = status === "loading" ? "正在加载…"
+    : status === "retry" ? "加载失败，点击重试" : "加载更早的消息";
+}
+
+function historyFragment({ messages, page }, prepend) {
+  const fragment = document.createDocumentFragment();
+  state.historyBuffer = fragment;
   let currentTurn = null;
-  for (const message of response.body.messages) {
-    currentTurn = renderHistoryMessage(message, currentTurn);
+  try {
+    for (const [index, message] of messages.entries()) {
+      if (!prepend && index === page.mutableFrom) fragment.append(stableEnd);
+      currentTurn = renderHistoryMessage(message, currentTurn);
+    }
+    finishHistoricalWorkProcess(currentTurn);
+    if (!prepend) {
+      appendTerminalNotice(page.terminal?.status);
+      if (page.mutableFrom === null) fragment.append(stableEnd);
+    }
+    return { fragment, currentTurn };
+  } finally {
+    state.historyBuffer = null;
   }
-  finishHistoricalWorkProcess(currentTurn);
+}
+
+function prependHistory(result) {
+  const first = messagesElement.firstElementChild;
+  const separator = first?.classList.contains("time-separator") ? first : null;
+  const anchor = separator ? separator.nextElementSibling : first;
+  const anchorTop = anchor?.getBoundingClientRect().top;
+  const previousSeparator = state.lastTimeSeparatorTimestamp;
+  const previousAssistant = state.lastAssistantText;
+  state.lastTimeSeparatorTimestamp = null;
+  const { fragment } = historyFragment(result, true);
+  const earlierTime = state.lastTimeSeparatorTimestamp;
+  state.lastTimeSeparatorTimestamp = previousSeparator;
+  state.lastAssistantText = previousAssistant;
+  const firstTime = Number(separator?.dataset.timestamp);
+  if (separator && earlierTime !== null && localDateKey(earlierTime) === localDateKey(firstTime)
+    && firstTime - earlierTime < TIME_SEPARATOR_INTERVAL_MS) {
+    separator.remove();
+    if (previousSeparator === firstTime) state.lastTimeSeparatorTimestamp = earlierTime;
+  }
+  messagesElement.prepend(fragment);
+  earlierButton.hidden = !result.page.hasEarlier;
+  if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+  lastScrollTop = scroller.scrollTop;
+  updateJumpLatestButton();
+}
+
+function renderHistoryPage(mode, result, { preserveScroll, preserveBrowserScroll } = {}) {
+  if (mode === "prepend") return prependHistory(result);
+  const previousScrollTop = scroller.scrollTop;
+  discardLiveTurn();
+  if (mode === "replace") {
+    resetTimeline();
+    state.followLatest = !preserveBrowserScroll && (!preserveScroll || state.followLatest);
+  } else {
+    // Everything after the marker is provisional (including a streamed
+    // reply). Leave the stable DOM and expanded tool cards untouched.
+    while (stableEnd.nextSibling) stableEnd.nextSibling.remove();
+    const separator = [...messagesElement.querySelectorAll(".time-separator")].at(-1);
+    state.lastTimeSeparatorTimestamp = separator ? Number(separator.dataset.timestamp) : null;
+  }
+  const { page } = result;
+  const { fragment, currentTurn } = historyFragment(result, false);
+  messagesElement.append(fragment);
+  state.lastTerminalTurnId = page.terminal?.turnId ?? null;
   state.historyLastTurn = currentTurn;
-  state.historyTurnPendingBinding = currentTurn !== null
-    && currentTurn.rawMessage !== null
-    && (state.attachedSessionStatus === "running" || state.attachedSessionStatus === "aborting");
-  if (response.body.messages.length === 0) {
+  state.historyTurnPendingBinding = page.mutableFrom !== null && currentTurn?.rawMessage != null;
+  state.lastRenderedUserTurnId = null;
+  if (!page.active && state.running) setRunning(false);
+  if (!messagesElement.childElementCount && !page.active) {
     appendMessage(
       "assistant",
       `你好，我是 ${agentName}。有什么需要我帮忙的？`,
@@ -1760,25 +1841,18 @@ async function renderHistory({ preserveScroll = false, preserveBrowserScroll = f
       { forceScroll: !preserveBrowserScroll },
     );
   }
-  configureTimelineRetention();
+  if (mode === "replace") configureTimelineRetention();
   if (preserveBrowserScroll) {
     requestAnimationFrame(() => {
       state.followLatest = isNearBottom();
       updateJumpLatestButton();
     });
-  } else if (preserveScroll) {
-    requestAnimationFrame(() => {
-      if (previousFollowLatest) {
-        scroller.scrollTop = scroller.scrollHeight;
-      } else {
-        scroller.scrollTop = previousScrollTop;
-      }
-      updateJumpLatestButton();
-    });
+  } else if (preserveScroll && !state.followLatest) {
+    scroller.scrollTop = previousScrollTop;
+    updateJumpLatestButton();
   } else {
     afterContentChange(true);
   }
-  return true;
 }
 
 async function reconnect({ refreshHistory = false } = {}) {
@@ -2101,10 +2175,15 @@ async function boot() {
   startWatchdog();
 }
 
+earlierButton.addEventListener("click", () => void chatHistory.earlier(true));
+
 // Treat following as sticky user intent. On iOS, content and composer resizing
 // can emit scroll events even though the user did not move toward older messages.
 scroller.addEventListener("scroll", () => {
   const scrollingDown = scroller.scrollTop > lastScrollTop;
+  if (state.connected && scroller.scrollTop < lastScrollTop && scroller.scrollTop <= 200) {
+    void chatHistory.earlier();
+  }
   lastScrollTop = scroller.scrollTop;
   if (scroller.scrollTop <= 1) setHeaderCollapsed(false);
   if (state.scrollingToEarliest) {
